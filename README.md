@@ -1,2 +1,148 @@
-# biomed-rag-assistant
-Evidence-grounded biomedical RAG with a measured retrieval harness: labelled question set, ablation over index decisions, and citation checking. Runs offline.
+# Biomedical RAG assistant
+
+A retrieval-augmented assistant for biomedical literature that answers with inline citations, and a measurement harness that says how good the retrieval actually is. It ships with a labelled question set, so a change to the index can be judged by its effect rather than by how it looks on a handful of queries.
+
+It runs with no API key, no model download and no network.
+
+> **About this repository.** I built a RAG assistant over PubMed and proprietary life-science databases in a production engagement. That code and its data belong to the client and are not here. This is an independent implementation written from scratch to show the design, over a small corpus written for this repository.
+
+## The part that matters: measurement
+
+Most RAG demos show one good answer. The problem is that retrieval quality is invisible until it fails, so this repository treats the evaluation harness as the deliverable and the chatbot as what sits on top of it.
+
+26 labelled questions, scored at k=5 against the bundled corpus of 31 documents:
+
+```
+retriever   recall    prec     MRR    nDCG  discrimin    lexical      multi  paraphras
+--------------------------------------------------------------------------------------
+bm25         0.955   0.223   0.926   0.912      1.000      1.000      0.708      1.000
+dense        0.955   0.223   0.926   0.912      1.000      1.000      0.708      1.000
+hybrid       0.955   0.223   0.926   0.912      1.000      1.000      0.708      1.000
+```
+
+The questions are deliberately of four kinds, because an average over one kind hides everything:
+
+| Kind | What it tests | Example |
+|---|---|---|
+| `lexical` | the question names a term the source uses | "Does HLA-B\*57:01 screening prevent abacavir hypersensitivity?" |
+| `paraphrase` | the question avoids the source's vocabulary | "If someone stops the weight loss injections, do they put the weight back on?" |
+| `discriminating` | a near neighbour on the same topic must be rejected | "Does removing amyloid plaques help people with **moderate**, not early, Alzheimer disease?" |
+| `multi` | several papers are needed | "What can hospitals do about antibiotic resistance?" |
+
+**The three retrievers score identically, and that is the finding, not a bug.** On a corpus this size, with topic terms indexed, BM25 is as good as the embedding index and hybrid fusion adds nothing over either. BM25 is a strong baseline and often is not beaten; reporting a win here would mean fabricating one. Two caveats worth stating: the offline embedder is latent semantic analysis, which is far weaker than a trained sentence encoder, and 31 documents is not a scale at which fusion usually pays. Both are a config change away (`EMBEDDINGS=sentence-transformers`), and the harness is here so you can check rather than assume.
+
+## What each index decision is worth
+
+Turning one decision off at a time, same questions, same k:
+
+```
+variant                  recall     nDCG      MRR    multi   note
+-------------------------------------------------------------------------------------
+full                      0.955    0.912    0.926    0.708   every index feature on
+no MeSH terms             0.910    0.861    0.897    0.417   index title and body only
+no stemming               0.904    0.870    0.897    0.625   exact token match only
+no diversification        0.917    0.895    0.917    0.708   one paper may take every slot
+none of the three         0.872    0.803    0.814    0.417   plain BM25 over raw text
+```
+
+Each row is a decision that came out of a measured failure during development:
+
+1. **Index the topic terms, not just the text.** Questions ask about "immunotherapy" and "biomarkers"; abstracts say "anti-PD-1 monotherapy" and "tumour mutational burden". MeSH terms are the controlled vocabulary that bridges the two, and indexing them is what rescues the multi-document questions (0.417 → 0.708). Title and MeSH are indexed but never quotable, so a topic tag can make a passage findable without ever appearing in an answer as though the paper had said it.
+2. **Normalise singular and plural to one key.** The first stemmer sent "plaques" to `plaqu` and left "plaque" alone, so a query using one form could not match an abstract using the other, and it stripped the s from "class" and "bias" as well. Fixing it was worth 0.051 recall. Endings that mark singulars and acronyms (`-ss`, `-us`, `-is`, `-as`, so `virus`, `analysis`, `GWAS`) are guarded.
+3. **Cap passages per document.** Adjacent sentence windows from the best-matching paper filled every slot, so the other relevant papers never reached the reader despite ranking respectably. This only shows up on multi-document questions, which is why the metrics are broken down by kind.
+
+## Answers are grounded, and the grounding is checked
+
+The default answerer is extractive: it reuses retrieved sentences and attaches the PMID each came from, so it cannot state anything the sources do not. It prefers result and conclusion sentences over method sentences, using the section label kept during chunking, and caps how much any one paper contributes so a multi-paper question gets a multi-paper answer.
+
+```
+$ biomed-rag ask "Does removing amyloid plaques help people with moderate Alzheimer disease?"
+
+Plaque removal did not slow decline in moderate disease, so the benefit seen in early
+disease does not extend to this stage [PMID 95000225]. ...
+
+Sources:
+  PMID 95000225 - https://pubmed.ncbi.nlm.nih.gov/95000225/
+  PMID 95000221 - https://pubmed.ncbi.nlm.nih.gov/95000221/
+
+Grounded 4/4 sentences, 4 cited.
+```
+
+That is the right paper: the corpus holds two anti-amyloid studies and the other one is about early disease.
+
+Set `ANSWERER=openai|anthropic|azure` and a real model writes the answer instead. The same grounding check then runs over what it produced, reporting the share of sentences carrying a citation and the share supported by a retrieved passage, and naming any sentence that is not. The check is lexical: it catches an answer that wandered away from its sources, and it will not catch one that reuses a source's words while reversing the meaning.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Q[Question] --> R{Retriever}
+    R -->|BM25| L[(Lexical index)]
+    R -->|cosine| D[(Embedding index)]
+    L --> F[Reciprocal rank fusion]
+    D --> F
+    F --> V[Per-document diversification]
+    V --> A[Answerer]
+    A --> O[Answer with inline PMIDs]
+    O --> G[Groundedness and citation check]
+    E[Labelled question set] -.measures.-> R
+```
+
+```
+biomed_rag/
+  corpus.py        31 sample documents, including near neighbours on the same topic
+  chunking.py      abstracts to overlapping sentence windows, keeping section and topics
+  text.py          tokenisation and stemming, as a policy object the ablation can vary
+  embeddings.py    LSA (offline), OpenAI, sentence-transformers
+  retrieval/
+    lexical.py     BM25, implemented directly
+    dense.py       cosine over the embedding matrix
+    hybrid.py      reciprocal rank fusion
+    diversity.py   per-document capping
+  generation.py    extractive and LLM answerers, both citing PMIDs
+  evaluation.py    recall@k, P@k, MRR, nDCG, groundedness, citation rate
+  evalset.py       26 labelled questions across four kinds
+  benchmark.py     retriever comparison and the ablation
+tests/             83 tests, no network and no keys needed
+```
+
+## Quick start
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+
+biomed-rag ask "What can hospitals do about antibiotic resistance?" --show-passages
+biomed-rag benchmark -k 5
+biomed-rag ablate -k 5
+```
+
+## Using real models
+
+```bash
+EMBEDDINGS=sentence-transformers     # or openai
+ANSWERER=openai                      # or anthropic, azure
+OPENAI_API_KEY=...
+```
+
+For Azure AI Foundry set `ANSWERER=azure`, `AZURE_API_KEY` and `AZURE_BASE_URL` to your v1-compatible endpoint, and `LLM_MODEL` to the deployment name. Install the extra you need: `pip install ".[openai]"`, `".[anthropic]"` or `".[local]"`.
+
+To index your own literature, replace `corpus.py` with your documents and `evalset.py` with questions labelled against them. The numbers above describe this corpus and nothing else; a harness is only worth having if the labels are yours.
+
+## Tests
+
+```bash
+pytest
+```
+
+83 tests, no network and no API keys. They cover the stemmer against the singular/plural pairs that broke it, BM25 term-frequency saturation, reciprocal rank fusion arithmetic against hand-computed values, diversification, every metric against worked examples, the grounding check against a deliberately invented sentence, and the ablation, which asserts that each index feature still beats its own removal.
+
+## Notes on running this for real
+
+- **The corpus is written for this repository.** The PMIDs are in a reserved range PubMed does not issue and every finding is invented, so nothing here can be mistaken for a real result. Several documents are deliberate near neighbours of each other, which is what the `discriminating` questions test.
+- **The offline embedder is a floor, not a ceiling.** Latent semantic analysis fitted on 31 documents generalises far less than a trained encoder. Treat the dense and hybrid rows as a lower bound.
+- **An exact scan is the right index at this size.** FAISS or a vector database earns its recall trade-off on a large collection, not on a few hundred passages.
+
+## License
+
+Copyright (c) 2026 Salman Shaikh. All rights reserved. The code is shared so it can be read and evaluated; any other use needs written permission. See [LICENSE](LICENSE).

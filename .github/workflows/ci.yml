@@ -45,6 +45,19 @@ jobs:
             -H "Content-Type: application/json" \
             -d '{"question": "What can hospitals do about antibiotic resistance?"}' \
             | grep -q '"labelled":true'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Capture README screenshots and the walkthrough GIF
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+          sudo apt-get install -y ffmpeg
+          python scripts/capture_screenshots.py --url http://localhost:8000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-images
+          path: docs/images/
       - name: Stop
         if: always()
         run: docker compose down

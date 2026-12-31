@@ -26,10 +26,30 @@ def main() -> None:
     parser.add_argument(
         "--out", default=str(Path(__file__).resolve().parent.parent / "docs" / "images")
     )
+    parser.add_argument(
+        "--compare-only",
+        metavar="NAME",
+        help="Only capture the before/after view, saved as NAME.png (no GIF)",
+    )
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     video_dir = out / "_video"
+
+    if args.compare_only:
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            page = browser.new_page(viewport={"width": 1366, "height": 900}, device_scale_factor=2)
+            page.goto(args.url)
+            page.wait_for_selector(".tile")
+            page.fill("#question", QUESTION)
+            page.click("#ask-btn")
+            page.wait_for_selector("#results:not([hidden]) .side h3")
+            page.wait_for_timeout(800)
+            page.locator("#results").screenshot(path=str(out / f"{args.compare_only}.png"))
+            browser.close()
+        print(f"Wrote {out / (args.compare_only + '.png')}")
+        return
 
     with sync_playwright() as p:
         browser = p.chromium.launch()

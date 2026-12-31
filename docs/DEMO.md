@@ -33,4 +33,4 @@ A five-minute walkthrough for a screen share. Everything runs locally on mock da
 
 ## Known limit worth saying out loud
 
-On the plaques question the relevant paper comes back fifth of five, so the quoted answer opens with weaker passages. A reranking stage, which scores the top candidates more carefully, is the next planned improvement.
+In the offline demo the relevant paper on the plaques question comes back last of five, so the quoted answer opens with weaker passages. Start the demo with reranking instead (`docker compose up --build demo-rerank`, needs internet once for a 90 MB model) and the same question puts the relevant paper second and answers from the Alzheimer papers. Say plainly that reranking improves the order, not the recall: on this small set the first stage already finds nearly everything.

@@ -33,7 +33,7 @@ jobs:
         with:
           ref: ${{ github.head_ref || github.ref }}
       - name: Start the demo
-        run: docker compose up --build -d
+        run: docker compose up --build -d demo
       - name: Wait for the backend
         run: |
           for i in $(seq 1 30); do
@@ -82,3 +82,50 @@ jobs:
       - name: Stop
         if: always()
         run: docker compose down
+
+  rerank:
+    # Measures the cross-encoder reranker on the labelled set and captures the reranked view.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.head_ref || github.ref }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install with the reranker (CPU PyTorch)
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install ".[web,rerank]" playwright
+          playwright install --with-deps chromium
+      - name: Benchmark the reranker
+        run: |
+          mkdir -p docs/benchmarks
+          python scripts/rerank_report.py > docs/benchmarks/reranker.md
+          cat docs/benchmarks/reranker.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Capture the reranked before/after view
+        run: |
+          RERANKER=cross-encoder uvicorn biomed_rag.web.app:app --port 8000 &
+          for i in $(seq 1 60); do curl -fs http://localhost:8000/api/health && break; sleep 2; done
+          python scripts/capture_screenshots.py --url http://localhost:8000 --compare-only demo-before-after-reranked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rerank-results
+          path: |
+            docs/benchmarks/reranker.md
+            docs/images/demo-before-after-reranked.png
+      - name: Commit the report and screenshot to the PR branch when they change
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/benchmarks/reranker.md
+          if ! git ls-files --error-unmatch docs/images/demo-before-after-reranked.png >/dev/null 2>&1; then
+            git add docs/images/demo-before-after-reranked.png
+          fi
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Update reranker benchmark from CI"
+          git pull --rebase origin "${{ github.head_ref }}"
+          git push

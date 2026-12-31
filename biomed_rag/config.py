@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     index_mesh: bool = True
     use_stemming: bool = True
     max_per_document: int = 2
+    # Second stage: rerank the first stage's top candidates. "none" keeps the offline default.
+    reranker: Literal["none", "cross-encoder"] = "none"
+    reranker_model: str = ""
+    rerank_candidates: int = 20
 
     # -- generation: extractive needs no key and states nothing unsupported.
     answerer: Literal["extractive", "openai", "anthropic", "azure"] = "extractive"

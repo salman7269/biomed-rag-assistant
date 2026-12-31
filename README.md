@@ -6,6 +6,24 @@ It runs with no API key, no model download and no network.
 
 > **About this repository.** I built a RAG assistant over PubMed and proprietary life-science databases in a production engagement. That code and its data belong to the client and are not here. This is an independent implementation written from scratch to show the design, over a small corpus written for this repository.
 
+## Run the local demo
+
+One command starts the backend and the web UI together, on bundled sample data, with no API key and no network:
+
+```bash
+docker compose up --build        # then open http://localhost:8000
+```
+
+No Docker? `scripts/run_demo.sh` (macOS, Linux) or `scripts\run_demo.ps1` (Windows) creates a virtual environment and starts the same app. `biomed-rag serve` does it from an existing install.
+
+The page states the problem, shows the measured before and after of the three index decisions below, and lets you ask any question. For a labelled question it runs the plain pipeline and the full one side by side and marks which retrieved papers a reviewer judged relevant.
+
+![Overview: the problem, the measured improvement and what changed](docs/images/demo-overview.png)
+
+![The same question before and after the index changes](docs/images/demo-before-after.png)
+
+A five-minute walkthrough for a screen share is in [docs/DEMO.md](docs/DEMO.md). To refresh the screenshots and the walkthrough GIF, run `python scripts/capture_screenshots.py` while the demo is up.
+
 ## The part that matters: measurement
 
 Most RAG demos show one good answer. The problem is that retrieval quality is invisible until it fails, so this repository treats the evaluation harness as the deliverable and the chatbot as what sits on top of it.
@@ -90,6 +108,7 @@ flowchart LR
 
 ```
 biomed_rag/
+  web/             FastAPI backend and the single-page UI, served from one process
   corpus.py        31 sample documents, including near neighbours on the same topic
   chunking.py      abstracts to overlapping sentence windows, keeping section and topics
   text.py          tokenisation and stemming, as a policy object the ablation can vary
@@ -103,7 +122,7 @@ biomed_rag/
   evaluation.py    recall@k, P@k, MRR, nDCG, groundedness, citation rate
   evalset.py       26 labelled questions across four kinds
   benchmark.py     retriever comparison and the ablation
-tests/             83 tests, no network and no keys needed
+tests/             93 tests, no network and no keys needed
 ```
 
 ## Quick start
@@ -132,10 +151,11 @@ To index your own literature, replace `corpus.py` with your documents and `evals
 ## Tests
 
 ```bash
+pip install -e ".[dev,web]"
 pytest
 ```
 
-83 tests, no network and no API keys. They cover the stemmer against the singular/plural pairs that broke it, BM25 term-frequency saturation, reciprocal rank fusion arithmetic against hand-computed values, diversification, every metric against worked examples, the grounding check against a deliberately invented sentence, and the ablation, which asserts that each index feature still beats its own removal.
+93 tests, no network and no API keys. They cover the stemmer against the singular/plural pairs that broke it, BM25 term-frequency saturation, reciprocal rank fusion arithmetic against hand-computed values, diversification, every metric against worked examples, the grounding check against a deliberately invented sentence, and the ablation, which asserts that each index feature still beats its own removal.
 
 ## Notes on running this for real
 

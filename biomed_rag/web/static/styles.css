@@ -108,6 +108,12 @@ body {
 .send:hover { background: #3ccfe3; }
 .send:disabled { opacity: .5; cursor: wait; }
 
+.ask-error {
+  max-width: 760px; margin: 12px auto 0; text-align: left;
+  background: var(--bad-wash); border: 1px solid #512420; border-radius: 10px;
+  padding: 11px 14px; color: var(--bad); font-size: 13px; line-height: 1.55;
+}
+
 .examples { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 18px auto 0; max-width: 820px; }
 .chip {
   border: 1px solid var(--line); background: var(--surface);

@@ -37,19 +37,35 @@ def create_app(service: DemoService | None = None) -> FastAPI:
     def overview() -> dict:
         return svc().overview()
 
+    def _fail(exc: Exception) -> HTTPException:
+        """Turn a failure into JSON the UI can show.
+
+        Without this a missing provider package or a rejected key comes back as a
+        plain-text 500, and the browser reports a JSON parse error instead of the
+        reason, which is the one thing you need to see.
+        """
+        if isinstance(exc, ValueError):
+            return HTTPException(status_code=422, detail=str(exc))
+        if isinstance(exc, RuntimeError):
+            return HTTPException(status_code=503, detail=str(exc))
+        return HTTPException(
+            status_code=502,
+            detail=f"The answer provider failed ({type(exc).__name__}): {exc}",
+        )
+
     @app.post("/api/compare", response_model=Comparison)
     def compare(request: CompareRequest) -> Comparison:
         try:
             return svc().compare(request.question, request.k)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _fail(exc) from exc
 
     @app.post("/api/ask", response_model=Answer)
     def ask(request: CompareRequest) -> Answer:
         try:
             return svc().ask(request.question, request.k)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _fail(exc) from exc
 
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:

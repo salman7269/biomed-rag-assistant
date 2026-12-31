@@ -11,8 +11,24 @@ async function api(path, body) {
   const res = await fetch(path, body ? {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   } : {});
-  if (!res.ok) throw new Error((await res.json()).detail || res.statusText);
+  if (!res.ok) {
+    // Read the body once: a failure before FastAPI's handler is plain text, not JSON.
+    const raw = await res.text().catch(() => "");
+    let detail = raw;
+    try { detail = JSON.parse(raw).detail || raw; } catch { /* plain text body */ }
+    throw new Error(detail || `${res.status} ${res.statusText}`);
+  }
   return res.json();
+}
+
+function showError(message) {
+  const box = $("ask-error");
+  box.textContent = message;
+  box.hidden = false;
+}
+
+function clearError() {
+  $("ask-error").hidden = true;
 }
 
 function tile(name, before, after) {
@@ -140,7 +156,7 @@ function renderAnswer(r) {
 function openThread() {
   $("hero").hidden = true;
   $("results").hidden = false;
-  $("composer-thread").appendChild($("ask-form"));
+  $("composer-thread").append($("ask-form"), $("ask-error"));
   $("composer-note").textContent = "Ask a follow-up";
   $("question").placeholder = "Ask a follow-up";
 }
@@ -148,7 +164,7 @@ function openThread() {
 function closeThread() {
   $("results").hidden = true;
   $("hero").hidden = false;
-  $("composer-home").appendChild($("ask-form"));
+  $("composer-home").append($("ask-form"), $("ask-error"));
   $("composer-note").textContent = "Every sentence carries a citation you can check";
   $("question").placeholder = "Ask anything about the indexed literature";
   $("question").value = "";
@@ -159,6 +175,7 @@ async function ask() {
   const question = $("question").value.trim();
   if (!question) return;
   $("ask-btn").disabled = true;
+  clearError();
   try {
     const r = await api("/api/ask", { question, k: Number($("k").value) });
     $("thread-q").textContent = r.question;
@@ -167,7 +184,7 @@ async function ask() {
     $("question").value = "";
     $("results").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (e) {
-    alert(e.message);
+    showError(e.message);
   } finally {
     $("ask-btn").disabled = false;
   }
@@ -175,5 +192,5 @@ async function ask() {
 
 $("ask-form").addEventListener("submit", (e) => { e.preventDefault(); ask(); });
 $("new-thread").addEventListener("click", closeThread);
-$("composer-home").appendChild($("ask-form"));
+$("composer-home").append($("ask-form"), $("ask-error"));
 api("/api/overview").then(renderOverview).catch(() => { $("mode").textContent = "Backend not reachable"; });

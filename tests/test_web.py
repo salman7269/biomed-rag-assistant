@@ -105,3 +105,36 @@ def test_ask_accepts_free_text_without_scoring_relevance(client):
 )
 def test_ask_rejects_bad_input(client, payload):
     assert client.post("/api/ask", json=payload).status_code == 422
+
+
+class _Boom:
+    """An answerer that fails the way a missing package or a bad key does."""
+
+    def __init__(self, exc: Exception) -> None:
+        self.exc = exc
+
+    def answer(self, question, hits):  # noqa: ANN001, ANN201, ARG002
+        raise self.exc
+
+
+@pytest.mark.parametrize(
+    ("exc", "status", "fragment"),
+    [
+        (
+            RuntimeError(
+                'The openai package is required. Install it with: pip install ".[openai]"'
+            ),
+            503,
+            "openai package",
+        ),
+        (ConnectionError("Connection error."), 502, "ConnectionError"),
+    ],
+)
+def test_provider_failure_comes_back_as_json(settings, documents, exc, status, fragment):
+    """A failing provider must return JSON, or the browser reports a parse error instead."""
+    service = DemoService(settings, documents)
+    service.answerer = _Boom(exc)
+    local = TestClient(create_app(service))
+    res = local.post("/api/ask", json={"question": "plaques and cognition", "k": 3})
+    assert res.status_code == status
+    assert fragment in res.json()["detail"]

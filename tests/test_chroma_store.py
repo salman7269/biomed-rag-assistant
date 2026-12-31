@@ -135,3 +135,37 @@ def test_state_from_a_different_embedder_is_refused(tmp_path, passages):
     state["name"] = "something-else"
     with pytest.raises(ValueError, match="Re-index"):
         LsaEmbedder(dimensions=64).load_state(state)
+
+
+def test_assistant_answers_from_the_store_not_the_bundled_corpus(tmp_path, documents):
+    """CORPUS=chroma must reach the CLI too, not only the web service.
+
+    The regression this guards: Assistant loaded the sample corpus unconditionally, so
+    `biomed-rag ask` cited bundled papers while claiming to answer from an ingested
+    store. Wrong sources with a confident answer is the worst failure this system has.
+    """
+    from biomed_rag.assistant import Assistant
+    from biomed_rag.config import Settings
+
+    settings = Settings(
+        corpus="chroma",
+        chroma_path=str(tmp_path / "db"),
+        embeddings="lsa",
+        embedding_dimensions=32,
+        answerer="extractive",
+    )
+    only = documents[:2]
+    store = ChromaStore(
+        path=settings.chroma_path,
+        embedder=LsaEmbedder(dimensions=32),
+        collection=settings.chroma_collection,
+    )
+    store.add([p for d in only for p in chunk_document(d)])
+
+    assistant = Assistant(settings)
+    assert assistant.on_store is True
+
+    stored_pmids = {d.pmid for d in only}
+    hits = assistant.ask("amyloid plaques and cognition", k=3).answer.hits
+    assert hits
+    assert {h.pmid for h in hits} <= stored_pmids

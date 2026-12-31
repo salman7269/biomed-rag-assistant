@@ -19,6 +19,23 @@ def _settings(args: argparse.Namespace) -> Settings:
     return settings
 
 
+def _warn_if_measuring_a_real_corpus() -> None:
+    """Say so when CORPUS is set but the measurement ignores it.
+
+    benchmark and ablate score against the 26 labelled questions, and those labels name
+    papers in the bundled corpus. Pointing them at an ingested store would score real
+    papers against an answer key written for different ones and report a recall near
+    zero, which reads as a broken retriever rather than a missing answer key. They stay
+    on the bundled corpus, and say so rather than ignoring the setting quietly.
+    """
+    if get_settings().corpus != "sample":
+        print(
+            "Note: measuring on the bundled labelled corpus, not the ingested store. "
+            "The labelled questions name papers in the bundled corpus.",
+            file=sys.stderr,
+        )
+
+
 def _ingest(args: argparse.Namespace) -> int:
     """Fetch, chunk and index real records. Safe to re-run: stored passages are skipped."""
     from .assistant import open_store
@@ -110,6 +127,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "benchmark":
         from .benchmark import run_benchmark
 
+        _warn_if_measuring_a_real_corpus()
         settings = get_settings().model_copy()
         if args.embeddings:
             settings.embeddings = args.embeddings
@@ -121,6 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "ablate":
         from .benchmark import run_ablation
 
+        _warn_if_measuring_a_real_corpus()
         print(run_ablation(args.retriever, k=args.k).table())
         return 0
 

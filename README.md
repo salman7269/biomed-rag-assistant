@@ -199,9 +199,13 @@ dropped, since there is nothing to retrieve from a title alone. Re-running is sa
 passage already in the store is skipped rather than duplicated, so ingestion is resumable
 and incremental.
 
-Then set `CORPUS=chroma` in `.env` and run `biomed-rag serve` as usual. Retrieval, the
-per-paper cap, reranking and the groundedness check all behave as documented; only the
-source of the passages changes.
+Then set `CORPUS=chroma` in `.env`. Both `biomed-rag serve` and `biomed-rag ask` answer
+from the store; retrieval, the per-paper cap, reranking and the groundedness check all
+behave as documented, and only the source of the passages changes.
+
+`benchmark` and `ablate` are the exception: they keep measuring against the bundled
+corpus and say so, because the labelled questions name papers in it. Scoring real papers
+against that answer key would report a recall near zero and read as a broken retriever.
 
 Two things about this path are worth stating plainly.
 

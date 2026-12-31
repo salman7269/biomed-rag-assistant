@@ -115,9 +115,21 @@ class Assistant:
         self, settings: Settings, documents: list[Document] | None = None, reranker=None
     ) -> None:  # noqa: ANN001
         self.settings = settings
-        self.documents = documents if documents is not None else sample_documents()
-        self.passages = chunk_corpus(self.documents, settings.chunk_window, settings.chunk_stride)
-        self.retrievers = build_retrievers(self.passages, settings)
+        # An explicit document set always wins, so the tests and the benchmark can pin
+        # the corpus they measure against. Otherwise CORPUS decides where passages
+        # come from: the bundled sample set, or a store built by `biomed-rag ingest`.
+        self.on_store = documents is None and settings.corpus == "chroma"
+        self.store = open_store(settings) if self.on_store else None
+        if self.store is not None:
+            self.documents = []
+            self.retrievers = retrievers_over_store(self.store, settings)
+            self.passages = self.store.passages
+        else:
+            self.documents = documents if documents is not None else sample_documents()
+            self.passages = chunk_corpus(
+                self.documents, settings.chunk_window, settings.chunk_stride
+            )
+            self.retrievers = build_retrievers(self.passages, settings)
         self._retriever = with_reranker(self.retrievers[settings.retriever], settings, reranker)
         self.answerer = build_answerer(settings)
 

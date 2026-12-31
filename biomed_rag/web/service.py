@@ -95,6 +95,17 @@ class Comparison(BaseModel):
     after: SideView
 
 
+class Answer(BaseModel):
+    """One answer from the full pipeline, without the side-by-side comparison."""
+
+    question: str
+    k: int
+    labelled: bool
+    kind: str | None = None
+    relevant: list[str] = []
+    answer: SideView
+
+
 class DemoService:
     """Builds both pipelines once at start-up, then answers requests from memory."""
 
@@ -206,6 +217,41 @@ class DemoService:
             "mode": self.mode,
         }
 
+    @property
+    def _after_description(self) -> str:
+        return "Topic terms indexed, plurals normalised, passages capped per paper" + (
+            ", top candidates reranked" if self.reranked else ""
+        )
+
+    def _resolve(self, question: str, k: int):  # noqa: ANN202
+        question = question.strip()
+        if not question:
+            raise ValueError("The question is empty.")
+        if not 1 <= k <= 10:
+            raise ValueError("k must be between 1 and 10.")
+        labelled = self.questions.get(question.lower())
+        return question, labelled, (labelled.relevant if labelled else [])
+
+    def ask(self, question: str, k: int = 5) -> Answer:
+        """Answer with the full pipeline only. This is what the demo UI calls."""
+        question, labelled, relevant = self._resolve(question, k)
+        return Answer(
+            question=question,
+            k=k,
+            labelled=labelled is not None,
+            kind=labelled.kind if labelled else None,
+            relevant=relevant,
+            answer=self._side(
+                "Answer",
+                self._after_description,
+                self._after,
+                self.after_settings,
+                question,
+                k,
+                relevant,
+            ),
+        )
+
     def _side(self, label, description, retriever, settings, question, k, relevant):  # noqa: ANN001
         hits = retriever.search(question, k, settings.max_per_document)
         answer = self.answerer.answer(question, hits)
@@ -259,8 +305,7 @@ class DemoService:
             ),
             after=self._side(
                 "After",
-                "Topic terms indexed, plurals normalised, passages capped per paper"
-                + (", top candidates reranked" if self.reranked else ""),
+                self._after_description,
                 self._after,
                 self.after_settings,
                 question,

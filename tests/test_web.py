@@ -68,3 +68,40 @@ def test_compare_accepts_free_text_without_scoring_relevance(client):
 )
 def test_compare_rejects_bad_input(client, payload):
     assert client.post("/api/compare", json=payload).status_code == 422
+
+
+def test_ask_returns_one_answer_from_the_full_pipeline(client):
+    """The UI asks for a single answer, not the side-by-side comparison."""
+    question = "Does clearing plaques from the brain actually help people think better?"
+    body = client.post("/api/ask", json={"question": question, "k": 5}).json()
+    assert "before" not in body and "after" not in body
+    answer = body["answer"]
+    assert body["labelled"] and body["kind"] == "paraphrase"
+    assert "[PMID" in answer["answer"]
+    assert answer["sources"]
+    # Every cited PMID must be one of the retrieved papers, or a pill would point nowhere.
+    retrieved = {p["pmid"] for p in answer["passages"]}
+    assert set(answer["sources"]) <= retrieved
+
+
+def test_ask_matches_the_full_pipeline_side_of_compare(client):
+    question = "Does clearing plaques from the brain actually help people think better?"
+    asked = client.post("/api/ask", json={"question": question, "k": 5}).json()["answer"]
+    after = client.post("/api/compare", json={"question": question, "k": 5}).json()["after"]
+    assert asked["answer"] == after["answer"]
+    assert asked["sources"] == after["sources"]
+    assert asked["recall"] == after["recall"]
+
+
+def test_ask_accepts_free_text_without_scoring_relevance(client):
+    body = client.post("/api/ask", json={"question": "statins and muscle pain"}).json()
+    assert not body["labelled"]
+    assert body["answer"]["recall"] is None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{"question": ""}, {"question": "   "}, {"question": "x", "k": 0}, {"question": "x", "k": 99}],
+)
+def test_ask_rejects_bad_input(client, payload):
+    assert client.post("/api/ask", json=payload).status_code == 422

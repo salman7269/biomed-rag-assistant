@@ -21,7 +21,7 @@
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
         <path d="M12 5v14M5 12h14"></path>
       </svg>
-      <span>New</span>
+      <span>New thread</span>
     </button>
     <nav class="rail-nav">
       <a class="rail-item is-active" href="#top">
@@ -51,32 +51,33 @@
     <section class="hero" id="hero">
       <h1 class="hero-title">Biomedical RAG assistant</h1>
       <p class="hero-sub">Evidence-grounded answers with a retrieval pipeline that measures itself</p>
-
-      <form id="ask-form" class="composer">
-        <input id="question" type="text" autocomplete="off"
-               placeholder="Ask anything about the indexed literature" aria-label="Question">
-        <div class="composer-row">
-          <label class="pill-select">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8">
-              <path d="M4 7h16M4 12h10M4 17h7"></path>
-            </svg>
-            Top <select id="k"><option>3</option><option selected>5</option><option>8</option></select>
-          </label>
-          <span class="composer-note">Answers both ways, so you can see what the index changes are worth</span>
-          <button type="submit" id="ask-btn" class="send" aria-label="Ask">
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2">
-              <path d="M12 19V5M5 12l7-7 7 7"></path>
-            </svg>
-          </button>
-        </div>
-      </form>
-
+      <div id="composer-home"></div>
       <div class="examples" id="examples"></div>
     </section>
+
+    <form id="ask-form" class="composer">
+      <input id="question" type="text" autocomplete="off"
+             placeholder="Ask anything about the indexed literature" aria-label="Question">
+      <div class="composer-row">
+        <label class="pill-select">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M4 7h16M4 12h10M4 17h7"></path>
+          </svg>
+          Sources <select id="k"><option>3</option><option selected>5</option><option>8</option></select>
+        </label>
+        <span class="composer-note" id="composer-note">Every sentence carries a citation you can check</span>
+        <button type="submit" id="ask-btn" class="send" aria-label="Ask">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M12 19V5M5 12l7-7 7 7"></path>
+          </svg>
+        </button>
+      </div>
+    </form>
 
     <section id="results" class="thread" hidden>
       <div class="thread-inner">
         <h2 class="thread-q" id="thread-q"></h2>
+
         <div class="thread-tabs" role="tablist">
           <span class="tab is-active">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -84,24 +85,23 @@
             </svg>
             Answer
           </span>
-          <span class="tab" id="tab-sources">
+          <span class="tab">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8">
               <path d="M5 4h9l5 5v11H5z"></path><path d="M14 4v5h5"></path>
             </svg>
-            Sources
+            Sources <span class="count" id="tab-source-count"></span>
           </span>
           <span class="tab">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8">
               <path d="M4 19h16M7 19V9M12 19V4M17 19v-6"></path>
             </svg>
-            Side by side
+            Evidence
           </span>
         </div>
-        <p id="labelled" class="thread-note"></p>
-        <div class="columns">
-          <article class="side before" id="before"></article>
-          <article class="side after" id="after"></article>
-        </div>
+
+        <div id="answer-body"></div>
+        <div class="related" id="related"></div>
+        <div id="composer-thread"></div>
       </div>
     </section>
 

@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from ..config import get_settings
-from .service import Comparison, DemoService
+from .service import Answer, Comparison, DemoService
 
 STATIC = Path(__file__).parent / "static"
 
@@ -41,6 +41,13 @@ def create_app(service: DemoService | None = None) -> FastAPI:
     def compare(request: CompareRequest) -> Comparison:
         try:
             return svc().compare(request.question, request.k)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/ask", response_model=Answer)
+    def ask(request: CompareRequest) -> Answer:
+        try:
+            return svc().ask(request.question, request.k)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 

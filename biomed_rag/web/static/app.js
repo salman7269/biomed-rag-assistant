@@ -4,6 +4,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
 const pct = (x) => `${Math.round(x * 100)}%`;
 const pts = (x) => { const n = Math.round(x * 100); return `${n >= 0 ? "+" : ""}${n}`; };
 let MODE = null;
+let EXAMPLES = [];
 let TITLES = {};
 
 async function api(path, body) {
@@ -23,6 +24,7 @@ function tile(name, before, after) {
 
 function renderOverview(o) {
   MODE = o.mode;
+  EXAMPLES = o.examples;
   $("mode").textContent = o.mode.label;
   $("problem").textContent = o.problem;
   const h = o.headline;
@@ -36,9 +38,7 @@ function renderOverview(o) {
       ${pts(c.multi_gain)} on multi-paper questions</span></li>`).join("");
   $("examples").innerHTML = o.examples.map((q) =>
     `<button type="button" class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join("");
-  document.querySelectorAll(".chip").forEach((b) => b.addEventListener("click", () => {
-    $("question").value = b.dataset.q; ask();
-  }));
+  bindAsk($("examples"));
   $("measure-note").textContent =
     `Each row turns off one index decision and re-scores the same ${o.corpus.questions} labelled questions at k=${h.k}.`;
   $("ablation").innerHTML = `<tr><th>Variant</th><th class="n">Recall</th><th class="n">nDCG</th>
@@ -49,8 +49,15 @@ function renderOverview(o) {
   $("corpus-note").textContent = `${o.corpus.documents} documents. ${o.corpus.note}`;
 }
 
+function bindAsk(root) {
+  root.querySelectorAll("[data-q]").forEach((b) => b.addEventListener("click", () => {
+    $("question").value = b.dataset.q;
+    ask();
+  }));
+}
+
 /* Numbered citations: [PMID 95000241] becomes a pill carrying the position of
-   that paper in this side's source list, which is what the reader scans back to. */
+   that paper in the source list, which is what the reader scans back to. */
 function citeMap(sources) {
   const map = new Map();
   (sources || []).forEach((pmid, i) => map.set(String(pmid), i + 1));
@@ -58,46 +65,94 @@ function citeMap(sources) {
 }
 
 function withCitations(text, map) {
-  return esc(text).replace(/\[PMID (\d+)\]/g, (whole, pmid) => {
+  // Trailing punctuation is pulled inside the pill's wrapper, otherwise a line
+  // break can leave the full stop stranded at the start of the next line.
+  return esc(text).replace(/\[PMID (\d+)\](\s*[.,;:)])?/g, (whole, pmid, tail) => {
     const n = map.get(pmid);
-    return n ? `<span class="cite" title="PMID ${pmid}">${n}</span>` : whole;
+    if (!n) return whole;
+    const punct = (tail || "").trim();
+    return `<span class="cite-group"><span class="cite" title="PMID ${pmid}">${n}</span>${punct}</span>`;
   });
 }
 
-function sourceStrip(sources, relevant, map) {
-  if (!sources || !sources.length) return "";
-  const rel = new Set((relevant || []).map(String));
-  const items = sources.map((pmid) => {
-    const n = map.get(String(pmid));
-    const title = TITLES[String(pmid)] || `PMID ${pmid}`;
-    const short = title.length > 46 ? `${title.slice(0, 46)}\u2026` : title;
-    return `<div class="src${rel.has(String(pmid)) ? " is-rel" : ""}" title="PMID ${esc(pmid)} \u00b7 ${esc(title)}">
-      <span class="n">${n}</span><span>${esc(short)}</span></div>`;
-  }).join("");
-  return `<div class="src-h">Sources \u00b7 ${sources.length}</div><div class="sources">${items}</div>`;
+function paragraphs(text, map) {
+  return String(text).split(/\n{2,}/).filter((p) => p.trim())
+    .map((p) => `<p>${withCitations(p.trim(), map)}</p>`).join("");
 }
 
-function side(s, labelled, relevant) {
+function sourceCards(sources, relevant, map) {
+  if (!sources || !sources.length) return "";
+  const rel = new Set((relevant || []).map(String));
+  return sources.map((pmid) => {
+    const key = String(pmid);
+    const title = TITLES[key] || `PMID ${pmid}`;
+    return `<div class="src${rel.has(key) ? " is-rel" : ""}">
+        <div class="src-top"><span class="n">${map.get(key)}</span><span class="src-id">PMID ${esc(pmid)}</span></div>
+        <div class="src-title">${esc(title)}</div>
+      </div>`;
+  }).join("");
+}
+
+function related(current) {
+  const rest = EXAMPLES.filter((q) => q !== current).slice(0, 4);
+  if (!rest.length) return "";
+  return `<h3 class="rel-h">Related</h3>` + rest.map((q) =>
+    `<button type="button" class="rel-row" data-q="${esc(q)}">
+       <span>${esc(q)}</span>
+       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+         <path d="M12 5v14M5 12h14"></path></svg>
+     </button>`).join("");
+}
+
+function renderAnswer(r) {
+  const s = r.answer;
   const map = citeMap(s.sources);
-  const score = s.recall === null ? "" :
-    `<span class="score ${s.recall >= 0.99 ? "hi" : "lo"}">Found ${pct(s.recall)} of the right papers</span>`;
-  const items = s.passages.map((p) => `<li class="${p.relevant === null ? "" : p.relevant ? "rel" : "irr"}">
+  TITLES = {};
+  s.passages.forEach((p) => { TITLES[String(p.pmid)] = p.title; });
+
+  const quality = [
+    `<span>Grounded <b>${pct(s.groundedness)}</b></span>`,
+    `<span>Cited <b>${pct(s.citation_rate)}</b></span>`,
+    s.ndcg === null ? "" : `<span>nDCG <b>${s.ndcg.toFixed(2)}</b></span>`,
+    s.recall === null ? "" : `<span class="${s.recall >= 0.99 ? "ok" : "warn"}">Found <b>${pct(s.recall)}</b> of the labelled papers</span>`,
+  ].join("");
+
+  const evidence = s.passages.map((p) => `<li class="${p.relevant === null ? "" : p.relevant ? "rel" : "irr"}">
       <div class="t">${esc(p.title)}</div>
-      <div class="m">PMID ${esc(p.pmid)} \u00b7 ${labelled ? (p.relevant ? "Relevant" : "Not relevant") + " \u00b7 " : ""}${esc(p.section || "abstract")}</div>
+      <div class="m">PMID ${esc(p.pmid)} \u00b7 ${r.labelled ? (p.relevant ? "Relevant" : "Not relevant") + " \u00b7 " : ""}${esc(p.section || "abstract")}</div>
       <div>${esc(p.text)}</div></li>`).join("");
-  const metrics = `<div class="metrics">
-      <span>Grounded <b>${pct(s.groundedness)}</b></span>
-      <span>Cited <b>${pct(s.citation_rate)}</b></span>
-      ${s.ndcg === null ? "" : `<span>nDCG <b>${s.ndcg.toFixed(2)}</b></span>`}
-    </div>`;
-  return `<header><h3>${esc(s.label)}</h3>${score}</header>
-    <p class="desc">${esc(s.description)}</p>
-    ${sourceStrip(s.sources, relevant, map)}
-    <div class="answer"><p>${withCitations(s.answer, map)}</p></div>
-    ${metrics}
-    ${MODE && MODE.answerer === "extractive" ? `<p class="hint">Offline answer: sentences quoted from the retrieved passages, so it shows what was found rather than writing a summary. Set ANSWERER in .env to have a model write it.</p>` : ""}
-    <div class="pass-h">Retrieved passages</div>
-    <ul class="passages">${items}</ul>`;
+
+  $("tab-source-count").textContent = s.sources.length;
+  $("answer-body").innerHTML = `
+    <div class="src-block">
+      <div class="src-h">Sources</div>
+      <div class="sources">${sourceCards(s.sources, r.relevant, map)}</div>
+    </div>
+    <div class="answer">${paragraphs(s.answer, map)}</div>
+    <div class="metrics">${quality}</div>
+    ${MODE && MODE.answerer === "extractive" ? `<p class="hint">Offline answer: sentences are quoted from the retrieved passages, so nothing can be stated that the sources do not say. Set ANSWERER and a key in .env to have a model write the prose.</p>` : ""}
+    <details class="evidence"><summary>Evidence \u00b7 ${s.passages.length} retrieved passages</summary>
+      <ul class="passages">${evidence}</ul></details>`;
+  $("related").innerHTML = related(r.question);
+  bindAsk($("related"));
+}
+
+function openThread() {
+  $("hero").hidden = true;
+  $("results").hidden = false;
+  $("composer-thread").appendChild($("ask-form"));
+  $("composer-note").textContent = "Ask a follow-up";
+  $("question").placeholder = "Ask a follow-up";
+}
+
+function closeThread() {
+  $("results").hidden = true;
+  $("hero").hidden = false;
+  $("composer-home").appendChild($("ask-form"));
+  $("composer-note").textContent = "Every sentence carries a citation you can check";
+  $("question").placeholder = "Ask anything about the indexed literature";
+  $("question").value = "";
+  window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 async function ask() {
@@ -105,16 +160,11 @@ async function ask() {
   if (!question) return;
   $("ask-btn").disabled = true;
   try {
-    const r = await api("/api/compare", { question, k: Number($("k").value) });
-    TITLES = {};
-    [r.before, r.after].forEach((s) => s.passages.forEach((p) => { TITLES[String(p.pmid)] = p.title; }));
+    const r = await api("/api/ask", { question, k: Number($("k").value) });
     $("thread-q").textContent = r.question;
-    $("labelled").textContent = r.labelled
-      ? `Labelled question (${r.kind}): ${r.relevant.length} paper(s) are marked relevant, shown in green.`
-      : "Free-text question: no labels, so relevance is not scored.";
-    $("before").innerHTML = side(r.before, r.labelled, r.relevant);
-    $("after").innerHTML = side(r.after, r.labelled, r.relevant);
-    $("results").hidden = false;
+    renderAnswer(r);
+    openThread();
+    $("question").value = "";
     $("results").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (e) {
     alert(e.message);
@@ -124,10 +174,6 @@ async function ask() {
 }
 
 $("ask-form").addEventListener("submit", (e) => { e.preventDefault(); ask(); });
-$("new-thread").addEventListener("click", () => {
-  $("question").value = "";
-  $("results").hidden = true;
-  $("question").focus();
-  window.scrollTo({ top: 0, behavior: "smooth" });
-});
+$("new-thread").addEventListener("click", closeThread);
+$("composer-home").appendChild($("ask-form"));
 api("/api/overview").then(renderOverview).catch(() => { $("mode").textContent = "Backend not reachable"; });

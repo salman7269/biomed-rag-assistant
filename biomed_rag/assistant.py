@@ -11,7 +11,13 @@ from .embeddings import build_embedder
 from .evaluation import AnswerScore, score_answer
 from .generation import Answer, ExtractiveAnswerer, LLMAnswerer
 from .records import CorpusError, Document, Passage
-from .retrieval import BM25Retriever, DenseRetriever, HybridRetriever
+from .retrieval import (
+    BM25Retriever,
+    DenseRetriever,
+    HybridRetriever,
+    RerankingRetriever,
+    build_reranker,
+)
 from .text import Analyzer
 
 
@@ -40,6 +46,14 @@ def build_retrievers(passages: list[Passage], settings: Settings) -> dict[str, o
     return {"bm25": bm25, "dense": dense, "hybrid": HybridRetriever([bm25, dense])}
 
 
+def with_reranker(retriever, settings: Settings, reranker=None):  # noqa: ANN001, ANN201
+    """Wrap a first-stage retriever in the configured reranker, or return it unchanged."""
+    reranker = reranker or build_reranker(settings.reranker, settings.reranker_model)
+    if reranker is None:
+        return retriever
+    return RerankingRetriever(retriever, reranker, settings.rerank_candidates)
+
+
 def build_answerer(settings: Settings):  # noqa: ANN201 - either answerer class
     if settings.answerer == "extractive":
         return ExtractiveAnswerer()
@@ -59,16 +73,19 @@ def build_answerer(settings: Settings):  # noqa: ANN201 - either answerer class
 class Assistant:
     """Indexes a document set once and answers questions against it."""
 
-    def __init__(self, settings: Settings, documents: list[Document] | None = None) -> None:
+    def __init__(
+        self, settings: Settings, documents: list[Document] | None = None, reranker=None
+    ) -> None:  # noqa: ANN001
         self.settings = settings
         self.documents = documents if documents is not None else sample_documents()
         self.passages = chunk_corpus(self.documents, settings.chunk_window, settings.chunk_stride)
         self.retrievers = build_retrievers(self.passages, settings)
+        self._retriever = with_reranker(self.retrievers[settings.retriever], settings, reranker)
         self.answerer = build_answerer(settings)
 
     @property
     def retriever(self):  # noqa: ANN201 - one of the retriever classes
-        return self.retrievers[self.settings.retriever]
+        return self._retriever
 
     def ask(self, question: str, k: int | None = None) -> AssistantResult:
         if not question.strip():

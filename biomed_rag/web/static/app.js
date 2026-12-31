@@ -2,6 +2,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const pct = (x) => `${Math.round(x * 100)}%`;
+const pts = (x) => { const n = Math.round(x * 100); return `${n >= 0 ? "+" : ""}${n}`; };
 let MODE = null;
 const cites = (text) => esc(text).replace(/\[PMID (\d+)\]/g, '<span class="cite">[PMID $1]</span>');
 
@@ -31,8 +32,8 @@ function renderOverview(o) {
     tile("Ranking quality (nDCG)", h.before.ndcg, h.after.ndcg);
   $("changes").innerHTML = o.changes.map((c) => `<li><b>${esc(c.title)}</b>
       <span class="detail">${esc(c.detail)}</span>
-      <span class="gain">Measured: +${Math.round(c.recall_gain * 100)} points recall,
-      +${Math.round(c.multi_gain * 100)} on multi-paper questions</span></li>`).join("");
+      <span class="gain">Measured: ${pts(c.recall_gain)} points recall,
+      ${pts(c.multi_gain)} on multi-paper questions</span></li>`).join("");
   $("examples").innerHTML = o.examples.map((q) =>
     `<button type="button" class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join("");
   document.querySelectorAll(".chip").forEach((b) => b.addEventListener("click", () => {

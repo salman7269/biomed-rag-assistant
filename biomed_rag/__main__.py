@@ -10,7 +10,7 @@ from .config import Settings, get_settings
 
 def _settings(args: argparse.Namespace) -> Settings:
     settings = get_settings().model_copy()
-    for field in ("retriever", "embeddings", "answerer"):
+    for field in ("retriever", "embeddings", "answerer", "reranker"):
         value = getattr(args, field, None)
         if value:
             setattr(settings, field, value)
@@ -28,12 +28,14 @@ def main(argv: list[str] | None = None) -> int:
     ask.add_argument("--retriever", choices=["bm25", "dense", "hybrid"])
     ask.add_argument("--embeddings", choices=["lsa", "openai", "sentence-transformers"])
     ask.add_argument("--answerer", choices=["extractive", "openai", "anthropic", "azure"])
+    ask.add_argument("--reranker", choices=["none", "cross-encoder"])
     ask.add_argument("-k", type=int, help="Passages to retrieve")
     ask.add_argument("--show-passages", action="store_true", help="Print what was retrieved")
 
     bench = sub.add_parser("benchmark", help="Score every retriever on the labelled set")
     bench.add_argument("-k", type=int, default=5)
     bench.add_argument("--embeddings", choices=["lsa", "openai", "sentence-transformers"])
+    bench.add_argument("--reranker", choices=["none", "cross-encoder"])
 
     ablate = sub.add_parser("ablate", help="Measure what each index decision is worth")
     ablate.add_argument("-k", type=int, default=5)
@@ -61,6 +63,8 @@ def main(argv: list[str] | None = None) -> int:
         settings = get_settings().model_copy()
         if args.embeddings:
             settings.embeddings = args.embeddings
+        if args.reranker:
+            settings.reranker = args.reranker
         print(run_benchmark(settings, k=args.k).table())
         return 0
 

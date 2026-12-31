@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
-from .assistant import build_retrievers
+from .assistant import build_retrievers, with_reranker
 from .chunking import chunk_corpus
 from .config import Settings
 from .corpus import sample_documents
@@ -22,7 +22,7 @@ class Benchmark(BaseModel):
         if not self.scores:
             return "No retrievers were evaluated."
         kinds = sorted({k for s in self.scores for k in s.by_kind})
-        header = f"{'retriever':<10}{'recall':>8}{'prec':>8}{'MRR':>8}{'nDCG':>8}" + "".join(
+        header = f"{'retriever':<14}{'recall':>8}{'prec':>8}{'MRR':>8}{'nDCG':>8}" + "".join(
             f"{k[:9]:>11}" for k in kinds
         )
         lines = [
@@ -33,7 +33,7 @@ class Benchmark(BaseModel):
         ]
         for score in self.scores:
             row = (
-                f"{score.retriever:<10}{score.recall:>8.3f}{score.precision:>8.3f}"
+                f"{score.retriever:<14}{score.recall:>8.3f}{score.precision:>8.3f}"
                 f"{score.mrr:>8.3f}{score.ndcg:>8.3f}"
             )
             row += "".join(f"{score.by_kind.get(k, 0.0):>11.3f}" for k in kinds)
@@ -49,7 +49,9 @@ def run_benchmark(
     documents: list[Document] | None = None,
     questions: list[EvalQuestion] | None = None,
     k: int = 5,
+    reranker=None,  # noqa: ANN001 - any object with score(query, passages)
 ) -> Benchmark:
+    """Score each first-stage retriever, plus the hybrid with reranking when one is set."""
     settings = settings or Settings()
     documents = documents if documents is not None else sample_documents()
     questions = questions if questions is not None else eval_questions()
@@ -60,6 +62,10 @@ def run_benchmark(
         evaluate_retriever(retrievers[name], questions, k, settings.max_per_document)
         for name in ("bm25", "dense", "hybrid")
     ]
+    reranked = with_reranker(retrievers["hybrid"], settings, reranker)
+    if reranked is not retrievers["hybrid"]:
+        retrievers["hybrid+rerank"] = reranked
+        scores.append(evaluate_retriever(reranked, questions, k, settings.max_per_document))
 
     # A question every retriever misses is a corpus or chunking problem, not a ranking one.
     hardest = []

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Biomedical RAG assistant - local demo</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="bar">
+    <div>
+      <h1>Biomedical RAG assistant</h1>
+      <p class="sub">Evidence-grounded answers with a measured retrieval pipeline</p>
+    </div>
+    <span id="mode" class="badge">Loading...</span>
+  </header>
+
+  <main>
+    <section class="card problem">
+      <h2>The problem</h2>
+      <p id="problem"></p>
+    </section>
+
+    <section class="tiles" id="tiles" aria-label="Measured improvement"></section>
+
+    <section class="card">
+      <h2>What changed in this version</h2>
+      <ol id="changes" class="changes"></ol>
+    </section>
+
+    <section class="card ask">
+      <h2>Ask a question</h2>
+      <form id="ask-form">
+        <input id="question" type="text" autocomplete="off"
+               placeholder="Ask about the indexed literature" aria-label="Question">
+        <label class="k">Top <select id="k"><option>3</option><option selected>5</option><option>8</option></select></label>
+        <button type="submit" id="ask-btn">Compare</button>
+      </form>
+      <div class="examples" id="examples"></div>
+    </section>
+
+    <section id="results" class="results" hidden>
+      <p id="labelled" class="note"></p>
+      <div class="columns">
+        <article class="side before" id="before"></article>
+        <article class="side after" id="after"></article>
+      </div>
+    </section>
+
+    <details class="card measure">
+      <summary>How it was measured</summary>
+      <p class="note" id="measure-note"></p>
+      <table id="ablation"></table>
+    </details>
+  </main>
+
+  <footer><p id="corpus-note"></p></footer>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-"""Command line: ``python -m biomed_rag ask "..."``, ``benchmark`` or ``ablate``."""
+"""Command line: ``python -m biomed_rag ask "..."``, ``benchmark``, ``ablate`` or ``serve``."""
 
 from __future__ import annotations
 
@@ -39,7 +39,21 @@ def main(argv: list[str] | None = None) -> int:
     ablate.add_argument("-k", type=int, default=5)
     ablate.add_argument("--retriever", choices=["bm25", "dense", "hybrid"], default="hybrid")
 
+    serve = sub.add_parser("serve", help="Start the local web demo (backend and UI)")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8000)
+
     args = parser.parse_args(argv)
+
+    if args.command == "serve":
+        try:
+            import uvicorn
+        except ImportError:
+            print('The web demo needs its extra: pip install -e ".[web]"', file=sys.stderr)
+            return 1
+        print(f"Biomedical RAG demo on http://{args.host}:{args.port}")
+        uvicorn.run("biomed_rag.web.app:app", host=args.host, port=args.port)
+        return 0
 
     if args.command == "benchmark":
         from .benchmark import run_benchmark

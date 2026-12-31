@@ -1,0 +1,70 @@
+"""The local web demo: the API the UI calls, and the UI served beside it."""
+
+import pytest
+
+pytest.importorskip("fastapi")
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from biomed_rag.web.app import create_app  # noqa: E402
+from biomed_rag.web.service import EXAMPLE_QUESTIONS, DemoService  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def client(settings, documents):
+    return TestClient(create_app(DemoService(settings, documents)))
+
+
+def test_health_reports_offline_mode(client):
+    body = client.get("/api/health").json()
+    assert body["status"] == "ok"
+    assert body["mode"]["label"] == "Offline mode, no API key"
+
+
+def test_ui_and_its_assets_are_served(client):
+    page = client.get("/")
+    assert page.status_code == 200 and "Biomedical RAG assistant" in page.text
+    assert client.get("/static/app.js").status_code == 200
+    assert client.get("/static/styles.css").status_code == 200
+
+
+def test_overview_carries_problem_changes_and_measured_headline(client):
+    body = client.get("/api/overview").json()
+    assert body["problem"]
+    assert len(body["changes"]) == 3
+    head = body["headline"]
+    # The full pipeline must beat the baseline it is shown against, or the demo misleads.
+    assert head["after"]["recall"] > head["before"]["recall"]
+    assert head["after"]["multi_recall"] > head["before"]["multi_recall"]
+    assert all(c["recall_gain"] > 0 for c in body["changes"])
+
+
+def test_every_example_question_is_labelled(client):
+    service_questions = client.get("/api/overview").json()["corpus"]["questions"]
+    assert service_questions >= 20
+    for question in EXAMPLE_QUESTIONS:
+        assert client.post("/api/compare", json={"question": question}).json()["labelled"]
+
+
+def test_compare_shows_the_change_on_a_paraphrased_question(client):
+    question = "Does clearing plaques from the brain actually help people think better?"
+    body = client.post("/api/compare", json={"question": question, "k": 5}).json()
+    assert body["labelled"] and body["kind"] == "paraphrase"
+    assert body["after"]["recall"] > body["before"]["recall"]
+    assert all(p["relevant"] is not None for p in body["after"]["passages"])
+    assert "[PMID" in body["after"]["answer"]
+
+
+def test_compare_accepts_free_text_without_scoring_relevance(client):
+    body = client.post("/api/compare", json={"question": "statins and muscle pain"}).json()
+    assert not body["labelled"]
+    assert body["after"]["recall"] is None
+    assert all(p["relevant"] is None for p in body["after"]["passages"])
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{"question": ""}, {"question": "   "}, {"question": "x", "k": 0}, {"question": "x", "k": 99}],
+)
+def test_compare_rejects_bad_input(client, payload):
+    assert client.post("/api/compare", json=payload).status_code == 422

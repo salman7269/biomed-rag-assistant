@@ -45,7 +45,7 @@ function renderOverview(o) {
   $("problem").textContent = o.problem;
   const h = o.headline;
   $("tiles").innerHTML =
-    tile(`Recall at ${h.k}, all ${o.corpus.questions} labelled questions`, h.before.recall, h.after.recall) +
+    tile(`Recall at ${h.k}, all ${h.questions} labelled questions`, h.before.recall, h.after.recall) +
     tile("Recall on questions that need several papers", h.before.multi_recall, h.after.multi_recall) +
     tile("Ranking quality (nDCG)", h.before.ndcg, h.after.ndcg);
   $("changes").innerHTML = o.changes.map((c) => `<li><b>${esc(c.title)}</b>
@@ -56,13 +56,16 @@ function renderOverview(o) {
     `<button type="button" class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join("");
   bindAsk($("examples"));
   $("measure-note").textContent =
-    `Each row turns off one index decision and re-scores the same ${o.corpus.questions} labelled questions at k=${h.k}.`;
+    `Each row turns off one index decision and re-scores the same ${h.questions} labelled questions at k=${h.k}.`;
   $("ablation").innerHTML = `<tr><th>Variant</th><th class="n">Recall</th><th class="n">nDCG</th>
       <th class="n">MRR</th><th class="n">Multi-paper</th><th>What it means</th></tr>` +
     o.ablation.map((r) => `<tr><td>${esc(r.variant)}</td><td class="n">${r.recall.toFixed(3)}</td>
       <td class="n">${r.ndcg.toFixed(3)}</td><td class="n">${r.mrr.toFixed(3)}</td>
       <td class="n">${r.multi_recall.toFixed(3)}</td><td>${esc(r.note)}</td></tr>`).join("");
-  $("corpus-note").textContent = `${o.corpus.documents} documents. ${o.corpus.note}`;
+  const size = o.corpus.passages
+    ? `${o.corpus.documents} documents, ${o.corpus.passages} passages.`
+    : `${o.corpus.documents} documents.`;
+  $("corpus-note").textContent = `${size} ${o.corpus.note}`;
 }
 
 function bindAsk(root) {

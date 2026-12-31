@@ -133,6 +133,9 @@ class DemoService:
         self.questions: dict[str, EvalQuestion] = (
             {} if self.on_store else {q.question.strip().lower(): q for q in eval_questions()}
         )
+        # The measurement panels always score the labelled set, whatever the chat answers
+        # from, so the labelled questions stay available even when self.questions is empty.
+        self._labelled = list(eval_questions())
         self._store = open_store(self.after_settings) if self.on_store else None
         self._before = self._pipeline(self.before_settings)
         # Reranking is part of "after" only: the baseline stays the plain first stage.
@@ -166,16 +169,42 @@ class DemoService:
         }
 
     @cached_property
+    def measurement_documents(self) -> list[Document]:
+        """What the measurement panels score against.
+
+        The labelled questions name papers in the bundled corpus, so the ablation and the
+        headline always measure that corpus, even while the chat answers from an ingested
+        store. Measuring the store instead would score real papers against an answer key
+        written for different ones and report a near-zero recall.
+        """
+        return self.documents or sample_documents()
+
+    @cached_property
     def ablation(self) -> Ablation:
         return run_ablation(
-            self.after_settings.retriever, settings=self.after_settings, documents=self.documents
+            self.after_settings.retriever,
+            settings=self.after_settings,
+            documents=self.measurement_documents,
         )
+
+    @cached_property
+    def _measured_retriever(self):  # noqa: ANN202 - a retriever object
+        """The configured pipeline, built over whatever the measurement scores."""
+        if not self.on_store:
+            return self._after
+        passages = chunk_corpus(
+            self.measurement_documents,
+            self.after_settings.chunk_window,
+            self.after_settings.chunk_stride,
+        )
+        first = build_retrievers(passages, self.after_settings)[self.after_settings.retriever]
+        return with_reranker(first, self.after_settings, None)
 
     @cached_property
     def after_score(self):  # noqa: ANN201 - a RetrievalScore
         return evaluate_retriever(
-            self._after,
-            list(self.questions.values()),
+            self._measured_retriever,
+            self._labelled,
             self.ablation.k,
             self.after_settings.max_per_document,
         )
@@ -213,23 +242,46 @@ class DemoService:
         }
         return {
             "problem": PROBLEM_STATEMENT,
-            "corpus": {
-                "documents": len(self.documents),
-                "questions": len(self.questions),
-                "note": (
-                    "The corpus is written for this demo: PMIDs are in a range PubMed does not "
-                    "issue and every finding is invented."
-                ),
-            },
+            "corpus": self._corpus_panel(),
             "examples": EXAMPLE_QUESTIONS,
             "changes": changes,
             "headline": {
                 "k": self.ablation.k,
+                # How many questions the measurement scored. Separate from the corpus
+                # panel's count: the chat may answer from a store with no labels at all,
+                # while the measurement still scores the full labelled set.
+                "questions": len(self._labelled),
                 "before": before.model_dump(),
                 "after": after_row,
             },
             "ablation": [r.model_dump() for r in self.ablation.rows],
             "mode": self.mode,
+        }
+
+    def _corpus_panel(self) -> dict:
+        """Say what the answers are drawn from, and never claim the wrong one.
+
+        The bundled note states that every finding is invented. Showing that over real
+        PubMed records would be worse than showing nothing, so a store reports itself.
+        """
+        if self.on_store:
+            return {
+                "documents": len({p.pmid for p in self._store.passages}),
+                "passages": len(self._store),
+                "questions": 0,
+                "note": (
+                    "Real records fetched from PubMed with biomed-rag ingest. Relevance is "
+                    "not scored here: the labelled questions name papers in the bundled "
+                    "corpus, so the measurement below describes that corpus, not this one."
+                ),
+            }
+        return {
+            "documents": len(self.documents),
+            "questions": len(self.questions),
+            "note": (
+                "The corpus is written for this demo: PMIDs are in a range PubMed does not "
+                "issue and every finding is invented."
+            ),
         }
 
     @property

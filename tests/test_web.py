@@ -193,3 +193,48 @@ def test_empty_store_explains_how_to_fill_it(tmp_path):
     )
     with pytest.raises(CorpusError, match="ingest"):
         DemoService(settings)
+
+
+def test_overview_works_on_a_store_and_describes_it_honestly(tmp_path):
+    """The regression: /api/overview raised CorpusError with CORPUS=chroma.
+
+    The ablation ran over the service's document list, which is empty on a store, so the
+    front page 500'd. Two things have to hold. The measurement must fall back to the
+    bundled corpus, because that is where the answer key lives. And the corpus note must
+    describe the store: the bundled note says every finding is invented, which would be a
+    lie printed underneath real PubMed records.
+    """
+    pytest.importorskip("chromadb")
+    from biomed_rag.corpus import sample_documents
+    from biomed_rag.stores import ChromaStore
+
+    settings = Settings(
+        corpus="chroma",
+        chroma_path=str(tmp_path / "store"),
+        embeddings="lsa",
+        embedding_dimensions=16,
+        answerer="extractive",
+    )
+    seeded = ChromaStore(
+        path=settings.chroma_path,
+        embedder=build_embedder("lsa", dimensions=16),
+        collection=settings.chroma_collection,
+    )
+    kept = sample_documents()[:6]
+    seeded.add(chunk_corpus(kept, settings.chunk_window, settings.chunk_stride))
+
+    overview = DemoService(settings).overview()
+
+    assert overview["corpus"]["documents"] == len(kept)
+    assert "invented" not in overview["corpus"]["note"]
+    # The measurement still scores the whole labelled set, not the store's zero labels.
+    assert overview["headline"]["questions"] == len(eval_questions())
+    assert overview["headline"]["after"]["recall"] > 0
+    assert overview["ablation"]
+
+
+def test_overview_still_describes_the_bundled_corpus_normally(client):
+    """Without a store the note and counts are unchanged."""
+    overview = client.get("/api/overview").json()
+    assert "invented" in overview["corpus"]["note"]
+    assert overview["headline"]["questions"] == len(eval_questions())

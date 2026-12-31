@@ -6,6 +6,11 @@ pytest.importorskip("fastapi")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from biomed_rag.chunking import chunk_corpus  # noqa: E402
+from biomed_rag.config import Settings  # noqa: E402
+from biomed_rag.embeddings import build_embedder  # noqa: E402
+from biomed_rag.evalset import eval_questions  # noqa: E402
+from biomed_rag.records import CorpusError  # noqa: E402
 from biomed_rag.web.app import create_app  # noqa: E402
 from biomed_rag.web.service import EXAMPLE_QUESTIONS, DemoService  # noqa: E402
 
@@ -138,3 +143,53 @@ def test_provider_failure_comes_back_as_json(settings, documents, exc, status, f
     res = local.post("/api/ask", json={"question": "plaques and cognition", "k": 3})
     assert res.status_code == status
     assert fragment in res.json()["detail"]
+
+
+def test_service_reads_a_persisted_store(tmp_path):
+    """With CORPUS=chroma the service answers from the store, not the bundled corpus.
+
+    The labelled set describes the bundled corpus, so on a real index it matches nothing.
+    Relevance has to come back as None: scoring real papers against those labels would
+    report a recall of zero and read as a broken retriever rather than a missing answer key.
+    """
+    pytest.importorskip("chromadb")
+    from biomed_rag.corpus import sample_documents
+    from biomed_rag.stores import ChromaStore
+
+    settings = Settings(
+        corpus="chroma",
+        chroma_path=str(tmp_path / "store"),
+        embeddings="lsa",
+        embedding_dimensions=16,
+        answerer="extractive",
+    )
+    seeded = ChromaStore(
+        path=settings.chroma_path,
+        embedder=build_embedder("lsa", dimensions=16),
+        collection=settings.chroma_collection,
+    )
+    seeded.add(chunk_corpus(sample_documents()[:6], settings.chunk_window, settings.chunk_stride))
+
+    service = DemoService(settings)
+    assert service.on_store is True
+    assert service.questions == {}
+
+    question = eval_questions()[0].question
+    result = service.ask(question, k=3)
+    assert result.labelled is False
+    assert result.answer.recall is None
+    assert result.answer.ndcg is None
+    assert result.answer.passages
+
+
+def test_empty_store_explains_how_to_fill_it(tmp_path):
+    """An empty store is a setup step the operator has not run, so say which one."""
+    pytest.importorskip("chromadb")
+    settings = Settings(
+        corpus="chroma",
+        chroma_path=str(tmp_path / "empty"),
+        embeddings="lsa",
+        embedding_dimensions=16,
+    )
+    with pytest.raises(CorpusError, match="ingest"):
+        DemoService(settings)

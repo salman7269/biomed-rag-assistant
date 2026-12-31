@@ -124,13 +124,14 @@ Set `ANSWERER=openai|anthropic|azure` and a real model writes the answer instead
 flowchart LR
     Q[Question] --> R{Retriever}
     R -->|BM25| L[(Lexical index)]
-    R -->|cosine| D[(Embedding index)]
+    R -->|cosine| D[(Embedding index<br/>in memory or Chroma)]
     L --> F[Reciprocal rank fusion]
     D --> F
     F --> V[Per-document diversification]
     V --> A[Answerer]
     A --> O[Answer with inline PMIDs]
     O --> G[Groundedness and citation check]
+    P[PubMed E-utilities] -.ingest.-> D
     E[Labelled question set] -.measures.-> R
 ```
 
@@ -138,6 +139,10 @@ flowchart LR
 biomed_rag/
   web/             FastAPI backend and the single-page UI, served from one process
   corpus.py        31 sample documents, including near neighbours on the same topic
+  ingest/
+    pubmed.py      NCBI E-utilities client: search, fetch, parse, rate limit, retry
+  stores/
+    chroma.py      persistent vector store, with the encoder's fitted state beside it
   chunking.py      abstracts to overlapping sentence windows, keeping section and topics
   text.py          tokenisation and stemming, as a policy object the ablation can vary
   embeddings.py    LSA (offline), OpenAI, sentence-transformers
@@ -151,7 +156,7 @@ biomed_rag/
   evaluation.py    recall@k, P@k, MRR, nDCG, groundedness, citation rate
   evalset.py       26 labelled questions across four kinds
   benchmark.py     retriever comparison and the ablation
-tests/             103 tests, no network and no keys needed
+tests/             135 tests, no network and no keys needed
 ```
 
 ## Quick start
@@ -176,6 +181,46 @@ OPENAI_API_KEY=...
 For Azure AI Foundry set `ANSWERER=azure`, `AZURE_API_KEY` and `AZURE_BASE_URL` to your v1-compatible endpoint, and `LLM_MODEL` to the deployment name. Install the extra you need: `pip install ".[openai]"`, `".[anthropic]"` or `".[local]"`.
 
 To index your own literature, replace `corpus.py` with your documents and `evalset.py` with questions labelled against them. The numbers above describe this corpus and nothing else; a harness is only worth having if the labels are yours.
+
+## Running against real literature
+
+The bundled corpus exists so the labelled benchmark above has an answer key. To point the
+same pipeline at real papers, index them into a persistent Chroma store:
+
+```bash
+pip install -e ".[chroma]"
+biomed-rag ingest --query "amyloid beta AND cognitive decline" --limit 200
+biomed-rag ingest --query "checkpoint inhibitor AND biomarker" --limit 200
+```
+
+Records come from NCBI E-utilities, which is free and needs no key; set `PUBMED_API_KEY`
+to raise the rate limit from 3 requests a second to 10. Records without an abstract are
+dropped, since there is nothing to retrieve from a title alone. Re-running is safe: a
+passage already in the store is skipped rather than duplicated, so ingestion is resumable
+and incremental.
+
+Then set `CORPUS=chroma` in `.env` and run `biomed-rag serve` as usual. Retrieval, the
+per-paper cap, reranking and the groundedness check all behave as documented; only the
+source of the passages changes.
+
+Two things about this path are worth stating plainly.
+
+**Relevance stops being measured.** The labelled set describes the bundled corpus, so
+against a real index it matches nothing. On `CORPUS=chroma` the API returns `null` for
+recall and nDCG rather than a number. Scoring real papers against those labels would
+report a recall of zero and read as a broken retriever instead of a missing answer key.
+Groundedness and citation rate still apply, because they are computed against whatever
+was actually retrieved. Measured retrieval quality on real data needs a labelled
+biomedical IR set; that is not in this repo yet.
+
+**The encoder's fitted state is persisted beside the vectors.** `lsa` fits its vocabulary
+and latent basis on the corpus it indexes. Reopening the store with a freshly fitted
+encoder would land on a different basis, and stored vectors and query vectors would no
+longer be comparable — every search would return near-noise, with nothing in the logs to
+say so. The fitted state is therefore written next to the collection and restored on open,
+and a regression test asserts that a reopened store returns results identical to the
+process that wrote it. Hosted encoders such as `EMBEDDINGS=openai` are stateless and are
+unaffected either way.
 
 ## Tests
 

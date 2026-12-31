@@ -36,6 +36,15 @@ class Settings(BaseSettings):
     azure_api_key: str = ""
     azure_base_url: str = ""
 
+    # -- corpus and storage
+    # "sample" is the bundled corpus the tests and the offline demo run on.
+    # "chroma" reads a persisted index built by `biomed-rag ingest`.
+    corpus: Literal["sample", "chroma"] = "sample"
+    chroma_path: str = ".chroma"
+    chroma_collection: str = "passages"
+    # Optional. Raises NCBI's rate limit from 3 requests a second to 10.
+    pubmed_api_key: str = ""
+
     # -- evaluation
     groundedness_threshold: float = 0.6
 

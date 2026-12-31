@@ -19,6 +19,46 @@ def _settings(args: argparse.Namespace) -> Settings:
     return settings
 
 
+def _ingest(args: argparse.Namespace) -> int:
+    """Fetch, chunk and index real records. Safe to re-run: stored passages are skipped."""
+    from .assistant import open_store
+    from .chunking import chunk_document
+    from .ingest import PubMedClient, PubMedError
+
+    settings = _settings(args)
+    if args.path:
+        settings.chroma_path = args.path
+
+    client = PubMedClient(api_key=settings.pubmed_api_key)
+    documents: dict[str, object] = {}
+    try:
+        for query in args.query:
+            found = client.collect(query, limit=args.limit)
+            print(f"  {len(found):>5} records with abstracts  {query}")
+            for document in found:
+                documents.setdefault(document.pmid, document)
+    except PubMedError as exc:
+        print(f"PubMed: {exc}", file=sys.stderr)
+        return 1
+
+    if not documents:
+        print("No records with abstracts matched those queries.", file=sys.stderr)
+        return 1
+
+    passages = [p for d in documents.values() for p in chunk_document(d)]
+    store = open_store(settings)
+    if args.reset:
+        store.reset()
+    added = store.add(passages)
+
+    print(
+        f"\n{len(documents)} documents, {len(passages)} passages, "
+        f"{added} newly indexed. Store now holds {len(store)} passages at {settings.chroma_path}."
+    )
+    print("Point the assistant at it with CORPUS=chroma in .env, then: biomed-rag serve")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="biomed-rag", description="Biomedical RAG assistant")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -41,11 +81,21 @@ def main(argv: list[str] | None = None) -> int:
     ablate.add_argument("-k", type=int, default=5)
     ablate.add_argument("--retriever", choices=["bm25", "dense", "hybrid"], default="hybrid")
 
+    ingest = sub.add_parser("ingest", help="Fetch real records from PubMed into the vector store")
+    ingest.add_argument("--query", required=True, action="append", help="PubMed query (repeatable)")
+    ingest.add_argument("--limit", type=int, default=200, help="Records per query (default 200)")
+    ingest.add_argument("--embeddings", choices=["lsa", "openai", "sentence-transformers"])
+    ingest.add_argument("--path", help="Where the store lives (default CHROMA_PATH, or .chroma)")
+    ingest.add_argument("--reset", action="store_true", help="Empty the store before indexing")
+
     serve = sub.add_parser("serve", help="Start the local web demo (backend and UI)")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
 
     args = parser.parse_args(argv)
+
+    if args.command == "ingest":
+        return _ingest(args)
 
     if args.command == "serve":
         try:

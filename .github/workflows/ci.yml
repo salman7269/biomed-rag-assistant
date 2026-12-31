@@ -17,7 +17,9 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
-        run: pip install ".[dev,web]"
+        # chroma is included so the persistent store is actually exercised. Without it
+        # those tests importorskip and a broken store would ship with a green tick.
+        run: pip install ".[dev,web,chroma]"
       - name: Lint
         run: ruff check . && ruff format --check .
       - name: Test

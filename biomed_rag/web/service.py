@@ -11,7 +11,13 @@ from functools import cached_property
 
 from pydantic import BaseModel
 
-from ..assistant import build_answerer, build_retrievers, with_reranker
+from ..assistant import (
+    build_answerer,
+    build_retrievers,
+    open_store,
+    retrievers_over_store,
+    with_reranker,
+)
 from ..benchmark import Ablation, run_ablation
 from ..chunking import chunk_corpus
 from ..config import Settings
@@ -117,10 +123,17 @@ class DemoService:
     ):
         self.after_settings = settings or Settings()
         self.before_settings = self.after_settings.model_copy(update=BEFORE_OVERRIDES)
-        self.documents = documents if documents is not None else sample_documents()
-        self.questions: dict[str, EvalQuestion] = {
-            q.question.strip().lower(): q for q in eval_questions()
-        }
+        # A persisted store holds its own passages, so no document list is needed.
+        self.on_store = documents is None and self.after_settings.corpus == "chroma"
+        self.documents = (
+            [] if self.on_store else (documents if documents is not None else sample_documents())
+        )
+        # The labelled set describes the bundled corpus. On a real corpus those labels
+        # match nothing, so relevance is simply not scored rather than scored wrongly.
+        self.questions: dict[str, EvalQuestion] = (
+            {} if self.on_store else {q.question.strip().lower(): q for q in eval_questions()}
+        )
+        self._store = open_store(self.after_settings) if self.on_store else None
         self._before = self._pipeline(self.before_settings)
         # Reranking is part of "after" only: the baseline stays the plain first stage.
         first_stage = self._pipeline(self.after_settings)
@@ -129,6 +142,8 @@ class DemoService:
         self.answerer = build_answerer(self.after_settings)
 
     def _pipeline(self, settings: Settings):  # noqa: ANN202 - a retriever object
+        if self._store is not None:
+            return retrievers_over_store(self._store, settings)[settings.retriever]
         passages = chunk_corpus(self.documents, settings.chunk_window, settings.chunk_stride)
         return build_retrievers(passages, settings)[settings.retriever]
 

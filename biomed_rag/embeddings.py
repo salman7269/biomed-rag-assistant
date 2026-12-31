@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from typing import Protocol
+from typing import Any, Protocol
 
 import numpy as np
 
@@ -88,6 +88,39 @@ class LsaEmbedder:
         if not self.vocabulary or self.components.shape[1] == 0:
             return np.zeros((len(texts), 1))
         return _unit(self._tfidf(texts) @ self.components)
+
+    # -- persistence --------------------------------------------------------
+    #
+    # A corpus-fitted encoder has to be stored alongside the vectors it produced.
+    # Refitting on reopen is not equivalent: fit on a different passage set and the
+    # latent basis moves, so stored vectors and query vectors stop being comparable
+    # and every similarity silently becomes meaningless. A hosted encoder is
+    # stateless and needs none of this.
+
+    @property
+    def is_fitted(self) -> bool:
+        return bool(self.vocabulary) and self.components.size > 0
+
+    def state_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "dimensions": self.dimensions,
+            "vocabulary": self.vocabulary,
+            "idf": self.idf,
+            "components": self.components,
+        }
+
+    def load_state(self, state: dict[str, Any]) -> LsaEmbedder:
+        if state.get("name") != self.name:
+            raise ValueError(
+                f"Stored state was written by {state.get('name')!r}, not {self.name!r}. "
+                "Re-index the collection with the embedder you intend to query it with."
+            )
+        self.dimensions = int(state["dimensions"])
+        self.vocabulary = dict(state["vocabulary"])
+        self.idf = np.asarray(state["idf"], dtype=np.float64)
+        self.components = np.asarray(state["components"], dtype=np.float64)
+        return self
 
 
 class OpenAIEmbedder:

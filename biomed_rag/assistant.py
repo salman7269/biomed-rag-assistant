@@ -46,6 +46,44 @@ def build_retrievers(passages: list[Passage], settings: Settings) -> dict[str, o
     return {"bm25": bm25, "dense": dense, "hybrid": HybridRetriever([bm25, dense])}
 
 
+def open_store(settings: Settings):  # noqa: ANN201 - ChromaStore, imported lazily
+    """Open the persisted vector store named by the settings."""
+    from .stores import ChromaStore
+
+    analyzer = Analyzer(apply_stem=settings.use_stemming)
+    return ChromaStore(
+        path=settings.chroma_path,
+        embedder=build_embedder(
+            settings.embeddings,
+            dimensions=settings.embedding_dimensions,
+            api_key=settings.openai_api_key,
+            model=settings.embedding_model,
+            analyzer=analyzer,
+        ),
+        collection=settings.chroma_collection,
+        index_mesh=settings.index_mesh,
+    )
+
+
+def retrievers_over_store(store, settings: Settings) -> dict[str, object]:  # noqa: ANN001
+    """The same three retrievers, with the dense side served from the persisted store.
+
+    The lexical index is still built in memory from the stored passages. BM25 postings are
+    small next to the vectors, and keeping them here means the hybrid fusion, the per-paper
+    cap and the ablation behave exactly as they do on the in-memory path. Only the vectors,
+    which are the expensive part to rebuild, come off disk.
+    """
+    passages = store.passages
+    if not passages:
+        raise CorpusError(
+            f"The store at {settings.chroma_path} is empty. "
+            'Build it first, for example: biomed-rag ingest --query "your topic"'
+        )
+    analyzer = Analyzer(apply_stem=settings.use_stemming)
+    bm25 = BM25Retriever(passages, analyzer=analyzer, index_mesh=settings.index_mesh)
+    return {"bm25": bm25, "dense": store, "hybrid": HybridRetriever([bm25, store])}
+
+
 def with_reranker(retriever, settings: Settings, reranker=None):  # noqa: ANN001, ANN201
     """Wrap a first-stage retriever in the configured reranker, or return it unchanged."""
     reranker = reranker or build_reranker(settings.reranker, settings.reranker_model)

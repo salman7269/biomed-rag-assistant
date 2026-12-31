@@ -26,6 +26,11 @@ def main() -> None:
     parser.add_argument(
         "--out", default=str(Path(__file__).resolve().parent.parent / "docs" / "images")
     )
+    parser.add_argument(
+        "--compare-only",
+        metavar="NAME",
+        help="Only capture the before/after view, saved as NAME.png (no GIF)",
+    )
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

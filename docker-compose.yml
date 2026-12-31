@@ -1,0 +1,11 @@
+# One command: docker compose up --build, then open http://localhost:8000
+services:
+  demo:
+    build: .
+    ports:
+      - "8000:8000"
+    # Optional: copy .env.example to .env to use a real model. Without it the demo runs offline.
+    env_file:
+      - path: .env
+        required: false
+    restart: unless-stopped

@@ -1,0 +1,55 @@
+"""FastAPI app: the JSON API the UI calls, and the UI itself, from one process."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from ..config import get_settings
+from .service import Comparison, DemoService
+
+STATIC = Path(__file__).parent / "static"
+
+
+class CompareRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+    k: int = Field(default=5, ge=1, le=10)
+
+
+def create_app(service: DemoService | None = None) -> FastAPI:
+    app = FastAPI(title="Biomedical RAG assistant", version="1.1.0")
+    state = {"service": service}
+
+    def svc() -> DemoService:
+        if state["service"] is None:
+            state["service"] = DemoService(get_settings())
+        return state["service"]
+
+    @app.get("/api/health")
+    def health() -> dict:
+        return {"status": "ok", "mode": svc().mode}
+
+    @app.get("/api/overview")
+    def overview() -> dict:
+        return svc().overview()
+
+    @app.post("/api/compare", response_model=Comparison)
+    def compare(request: CompareRequest) -> Comparison:
+        try:
+            return svc().compare(request.question, request.k)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/", include_in_schema=False)
+    def index() -> FileResponse:
+        return FileResponse(STATIC / "index.html")
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    return app
+
+
+app = create_app()

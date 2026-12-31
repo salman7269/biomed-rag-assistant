@@ -17,8 +17,68 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
-        run: pip install ".[dev]"
+        run: pip install ".[dev,web]"
       - name: Lint
         run: ruff check . && ruff format --check .
       - name: Test
         run: pytest
+
+  demo:
+    # The one-command demo must start from a clean clone and answer a question.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.head_ref || github.ref }}
+      - name: Start the demo
+        run: docker compose up --build -d
+      - name: Wait for the backend
+        run: |
+          for i in $(seq 1 30); do
+            curl -fs http://localhost:8000/api/health && exit 0
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+      - name: Smoke test the UI and the API
+        run: |
+          curl -fs http://localhost:8000/ | grep -q "Biomedical RAG assistant"
+          curl -fs -X POST http://localhost:8000/api/compare \
+            -H "Content-Type: application/json" \
+            -d '{"question": "What can hospitals do about antibiotic resistance?"}' \
+            | grep -q '"labelled":true'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Capture README screenshots and the walkthrough GIF
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+          sudo apt-get install -y ffmpeg
+          python scripts/capture_screenshots.py --url http://localhost:8000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-images
+          path: docs/images/
+      - name: Add the screenshots to the branch if they are missing
+        # Only on pull requests from this repository, and only once: later runs leave
+        # committed images alone, so delete them to have CI capture fresh ones.
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          if git ls-files --error-unmatch docs/images/demo-overview.png >/dev/null 2>&1; then
+            echo "Screenshots already committed"; exit 0
+          fi
+          if [ -f docs/images/demo-walkthrough.gif ] && [ "$(stat -c %s docs/images/demo-walkthrough.gif)" -gt 8000000 ]; then
+            rm docs/images/demo-walkthrough.gif
+          fi
+          rm -f docs/images/demo-walkthrough.webm
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/images
+          git commit -m "Add demo screenshots captured by CI"
+          git push
+      - name: Stop
+        if: always()
+        run: docker compose down

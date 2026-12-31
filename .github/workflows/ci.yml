@@ -17,8 +17,34 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
-        run: pip install ".[dev]"
+        run: pip install ".[dev,web]"
       - name: Lint
         run: ruff check . && ruff format --check .
       - name: Test
         run: pytest
+
+  demo:
+    # The one-command demo must start from a clean clone and answer a question.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Start the demo
+        run: docker compose up --build -d
+      - name: Wait for the backend
+        run: |
+          for i in $(seq 1 30); do
+            curl -fs http://localhost:8000/api/health && exit 0
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+      - name: Smoke test the UI and the API
+        run: |
+          curl -fs http://localhost:8000/ | grep -q "Biomedical RAG assistant"
+          curl -fs -X POST http://localhost:8000/api/compare \
+            -H "Content-Type: application/json" \
+            -d '{"question": "What can hospitals do about antibiotic resistance?"}' \
+            | grep -q '"labelled":true'
+      - name: Stop
+        if: always()
+        run: docker compose down

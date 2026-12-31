@@ -64,13 +64,19 @@ jobs:
         with:
           name: demo-images
           path: docs/images/
-      - name: Add the screenshots to the branch if they are missing
-        # Only on pull requests from this repository, and only once: later runs leave
-        # committed images alone, so delete them to have CI capture fresh ones.
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+      - name: Add the screenshots the README references if they are missing
+        # On a pull request from this repository, or on main. The guard is per image the
+        # README actually links, so a renamed screenshot is captured instead of leaving a
+        # broken image on the front page. Committed images are left alone: delete one to
+        # have CI capture it fresh. A push with the default token starts no further run.
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
         run: |
-          if git ls-files --error-unmatch docs/images/demo-overview.png >/dev/null 2>&1; then
-            echo "Screenshots already committed"; exit 0
+          missing=0
+          for image in $(grep -o 'docs/images/[a-z0-9.-]*' README.md | sort -u); do
+            git ls-files --error-unmatch "$image" >/dev/null 2>&1 || { echo "missing $image"; missing=1; }
+          done
+          if [ "$missing" -eq 0 ]; then
+            echo "Every image the README references is committed"; exit 0
           fi
           if [ -f docs/images/demo-walkthrough.gif ] && [ "$(stat -c %s docs/images/demo-walkthrough.gif)" -gt 8000000 ]; then
             rm docs/images/demo-walkthrough.gif
@@ -79,7 +85,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs/images
-          git commit -m "Add demo screenshots captured by CI"
+          git commit -m "Add the demo screenshots the README references"
+          git pull --rebase origin "${{ github.head_ref || github.ref_name }}"
           git push
       - name: Stop
         if: always()
@@ -111,23 +118,27 @@ jobs:
         run: |
           RERANKER=cross-encoder uvicorn biomed_rag.web.app:app --port 8000 &
           for i in $(seq 1 60); do curl -fs http://localhost:8000/api/health && break; sleep 2; done
-          python scripts/capture_screenshots.py --url http://localhost:8000 --compare-only demo-before-after-reranked
+          python scripts/capture_screenshots.py --url http://localhost:8000 --compare-only demo-answer-reranked
       - uses: actions/upload-artifact@v4
         with:
           name: rerank-results
           path: |
             docs/benchmarks/reranker.md
-            docs/images/demo-before-after-reranked.png
-      - name: Commit the report and screenshot to the PR branch when they change
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+            docs/images/demo-answer-reranked.png
+      - name: Commit the report and screenshot when they change
+        # On a pull request from this repository, or on main. A push made with the default
+        # token does not start another run, so this cannot loop.
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs/benchmarks/reranker.md
-          if ! git ls-files --error-unmatch docs/images/demo-before-after-reranked.png >/dev/null 2>&1; then
-            git add docs/images/demo-before-after-reranked.png
+          # The screenshot is committed only when the README has no image to show.
+          # Re-capturing on every run would commit new PNG bytes each time for no gain.
+          if ! git ls-files --error-unmatch docs/images/demo-answer-reranked.png >/dev/null 2>&1; then
+            git add docs/images/demo-answer-reranked.png
           fi
           if git diff --cached --quiet; then echo "No changes"; exit 0; fi
           git commit -m "Update reranker benchmark from CI"
-          git pull --rebase origin "${{ github.head_ref }}"
+          git pull --rebase origin "${{ github.head_ref || github.ref_name }}"
           git push

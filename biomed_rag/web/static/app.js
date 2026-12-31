@@ -4,7 +4,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
 const pct = (x) => `${Math.round(x * 100)}%`;
 const pts = (x) => { const n = Math.round(x * 100); return `${n >= 0 ? "+" : ""}${n}`; };
 let MODE = null;
-const cites = (text) => esc(text).replace(/\[PMID (\d+)\]/g, '<span class="cite">[PMID $1]</span>');
+let TITLES = {};
 
 async function api(path, body) {
   const res = await fetch(path, body ? {
@@ -49,19 +49,54 @@ function renderOverview(o) {
   $("corpus-note").textContent = `${o.corpus.documents} documents. ${o.corpus.note}`;
 }
 
-function side(s, labelled) {
+/* Numbered citations: [PMID 95000241] becomes a pill carrying the position of
+   that paper in this side's source list, which is what the reader scans back to. */
+function citeMap(sources) {
+  const map = new Map();
+  (sources || []).forEach((pmid, i) => map.set(String(pmid), i + 1));
+  return map;
+}
+
+function withCitations(text, map) {
+  return esc(text).replace(/\[PMID (\d+)\]/g, (whole, pmid) => {
+    const n = map.get(pmid);
+    return n ? `<span class="cite" title="PMID ${pmid}">${n}</span>` : whole;
+  });
+}
+
+function sourceStrip(sources, relevant, map) {
+  if (!sources || !sources.length) return "";
+  const rel = new Set((relevant || []).map(String));
+  const items = sources.map((pmid) => {
+    const n = map.get(String(pmid));
+    const title = TITLES[String(pmid)] || `PMID ${pmid}`;
+    const short = title.length > 46 ? `${title.slice(0, 46)}\u2026` : title;
+    return `<div class="src${rel.has(String(pmid)) ? " is-rel" : ""}" title="PMID ${esc(pmid)} \u00b7 ${esc(title)}">
+      <span class="n">${n}</span><span>${esc(short)}</span></div>`;
+  }).join("");
+  return `<div class="src-h">Sources \u00b7 ${sources.length}</div><div class="sources">${items}</div>`;
+}
+
+function side(s, labelled, relevant) {
+  const map = citeMap(s.sources);
   const score = s.recall === null ? "" :
     `<span class="score ${s.recall >= 0.99 ? "hi" : "lo"}">Found ${pct(s.recall)} of the right papers</span>`;
   const items = s.passages.map((p) => `<li class="${p.relevant === null ? "" : p.relevant ? "rel" : "irr"}">
-      <div class="t">PMID ${esc(p.pmid)} &middot; ${esc(p.title)}</div>
-      <div class="m">${labelled ? (p.relevant ? "Relevant" : "Not relevant") + " &middot; " : ""}${esc(p.section || "abstract")}</div>
+      <div class="t">${esc(p.title)}</div>
+      <div class="m">PMID ${esc(p.pmid)} \u00b7 ${labelled ? (p.relevant ? "Relevant" : "Not relevant") + " \u00b7 " : ""}${esc(p.section || "abstract")}</div>
       <div>${esc(p.text)}</div></li>`).join("");
+  const metrics = `<div class="metrics">
+      <span>Grounded <b>${pct(s.groundedness)}</b></span>
+      <span>Cited <b>${pct(s.citation_rate)}</b></span>
+      ${s.ndcg === null ? "" : `<span>nDCG <b>${s.ndcg.toFixed(2)}</b></span>`}
+    </div>`;
   return `<header><h3>${esc(s.label)}</h3>${score}</header>
     <p class="desc">${esc(s.description)}</p>
-    <div class="answer">${cites(s.answer)}</div>
+    ${sourceStrip(s.sources, relevant, map)}
+    <div class="answer"><p>${withCitations(s.answer, map)}</p></div>
+    ${metrics}
     ${MODE && MODE.answerer === "extractive" ? `<p class="hint">Offline answer: sentences quoted from the retrieved passages, so it shows what was found rather than writing a summary. Set ANSWERER in .env to have a model write it.</p>` : ""}
-    <div class="metrics">Grounded ${pct(s.groundedness)} &middot; cited ${pct(s.citation_rate)}${
-      s.ndcg === null ? "" : ` &middot; nDCG ${s.ndcg.toFixed(2)}`}</div>
+    <div class="pass-h">Retrieved passages</div>
     <ul class="passages">${items}</ul>`;
 }
 
@@ -71,11 +106,14 @@ async function ask() {
   $("ask-btn").disabled = true;
   try {
     const r = await api("/api/compare", { question, k: Number($("k").value) });
+    TITLES = {};
+    [r.before, r.after].forEach((s) => s.passages.forEach((p) => { TITLES[String(p.pmid)] = p.title; }));
+    $("thread-q").textContent = r.question;
     $("labelled").textContent = r.labelled
       ? `Labelled question (${r.kind}): ${r.relevant.length} paper(s) are marked relevant, shown in green.`
       : "Free-text question: no labels, so relevance is not scored.";
-    $("before").innerHTML = side(r.before, r.labelled);
-    $("after").innerHTML = side(r.after, r.labelled);
+    $("before").innerHTML = side(r.before, r.labelled, r.relevant);
+    $("after").innerHTML = side(r.after, r.labelled, r.relevant);
     $("results").hidden = false;
     $("results").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (e) {
@@ -86,4 +124,10 @@ async function ask() {
 }
 
 $("ask-form").addEventListener("submit", (e) => { e.preventDefault(); ask(); });
-api("/api/overview").then(renderOverview).catch((e) => { $("mode").textContent = "Backend not reachable"; });
+$("new-thread").addEventListener("click", () => {
+  $("question").value = "";
+  $("results").hidden = true;
+  $("question").focus();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+});
+api("/api/overview").then(renderOverview).catch(() => { $("mode").textContent = "Backend not reachable"; });

@@ -11,13 +11,19 @@ from functools import cached_property
 
 from pydantic import BaseModel
 
-from ..assistant import build_answerer, build_retrievers
+from ..assistant import build_answerer, build_retrievers, with_reranker
 from ..benchmark import Ablation, run_ablation
 from ..chunking import chunk_corpus
 from ..config import Settings
 from ..corpus import sample_documents
 from ..evalset import EvalQuestion, eval_questions
-from ..evaluation import ndcg_at_k, ranked_pmids, recall_at_k, score_answer
+from ..evaluation import (
+    evaluate_retriever,
+    ndcg_at_k,
+    ranked_pmids,
+    recall_at_k,
+    score_answer,
+)
 from ..records import Document
 
 PROBLEM_STATEMENT = (
@@ -92,7 +98,12 @@ class Comparison(BaseModel):
 class DemoService:
     """Builds both pipelines once at start-up, then answers requests from memory."""
 
-    def __init__(self, settings: Settings | None = None, documents: list[Document] | None = None):
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        documents: list[Document] | None = None,
+        reranker=None,  # noqa: ANN001 - any object with score(query, passages)
+    ):
         self.after_settings = settings or Settings()
         self.before_settings = self.after_settings.model_copy(update=BEFORE_OVERRIDES)
         self.documents = documents if documents is not None else sample_documents()
@@ -100,7 +111,10 @@ class DemoService:
             q.question.strip().lower(): q for q in eval_questions()
         }
         self._before = self._pipeline(self.before_settings)
-        self._after = self._pipeline(self.after_settings)
+        # Reranking is part of "after" only: the baseline stays the plain first stage.
+        first_stage = self._pipeline(self.after_settings)
+        self._after = with_reranker(first_stage, self.after_settings, reranker)
+        self.reranked = self._after is not first_stage
         self.answerer = build_answerer(self.after_settings)
 
     def _pipeline(self, settings: Settings):  # noqa: ANN202 - a retriever object
@@ -110,12 +124,19 @@ class DemoService:
     @property
     def mode(self) -> dict[str, str]:
         s = self.after_settings
-        offline = s.answerer == "extractive" and s.embeddings == "lsa"
+        local = s.answerer == "extractive" and s.embeddings == "lsa"
+        if local and self.reranked:
+            label = "Local reranker, no API key"
+        elif local:
+            label = "Offline mode, no API key"
+        else:
+            label = "Connected to a model provider"
         return {
             "answerer": s.answerer,
             "embeddings": s.embeddings,
             "retriever": s.retriever,
-            "label": "Offline mode, no API key" if offline else "Connected to a model provider",
+            "reranker": s.reranker if self.reranked else "none",
+            "label": label,
         }
 
     @cached_property
@@ -124,10 +145,20 @@ class DemoService:
             self.after_settings.retriever, settings=self.after_settings, documents=self.documents
         )
 
+    @cached_property
+    def after_score(self):  # noqa: ANN201 - a RetrievalScore
+        return evaluate_retriever(
+            self._after,
+            list(self.questions.values()),
+            self.ablation.k,
+            self.after_settings.max_per_document,
+        )
+
     def overview(self) -> dict:
         rows = {r.variant: r for r in self.ablation.rows}
         full = rows["full"]
         before = rows["none of the three"]
+        after = self.after_score
         changes = []
         for change in CHANGES:
             off = rows[change["variant"]]
@@ -139,6 +170,21 @@ class DemoService:
                     "multi_gain": round(full.multi_recall - off.multi_recall, 3),
                 }
             )
+        if self.reranked:
+            changes.append(
+                {
+                    "title": "Rerank the top candidates with a cross-encoder",
+                    "detail": "A model reads the question and each candidate together and reorders them.",
+                    "recall_gain": round(after.recall - full.recall, 3),
+                    "multi_gain": round(after.by_kind.get("multi", 0.0) - full.multi_recall, 3),
+                }
+            )
+        after_row = {
+            "recall": after.recall,
+            "ndcg": after.ndcg,
+            "mrr": after.mrr,
+            "multi_recall": after.by_kind.get("multi", 0.0),
+        }
         return {
             "problem": PROBLEM_STATEMENT,
             "corpus": {
@@ -154,7 +200,7 @@ class DemoService:
             "headline": {
                 "k": self.ablation.k,
                 "before": before.model_dump(),
-                "after": full.model_dump(),
+                "after": after_row,
             },
             "ablation": [r.model_dump() for r in self.ablation.rows],
             "mode": self.mode,
@@ -213,7 +259,8 @@ class DemoService:
             ),
             after=self._side(
                 "After",
-                "Topic terms indexed, plurals normalised, passages capped per paper",
+                "Topic terms indexed, plurals normalised, passages capped per paper"
+                + (", top candidates reranked" if self.reranked else ""),
                 self._after,
                 self.after_settings,
                 question,

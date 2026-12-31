@@ -1,4 +1,6 @@
-# One command: docker compose up --build, then open http://localhost:8000
+# Offline demo:            docker compose up --build demo
+# With the local reranker: docker compose up --build demo-rerank
+# Then open http://localhost:8000
 services:
   demo:
     build: .
@@ -9,3 +11,24 @@ services:
       - path: .env
         required: false
     restart: unless-stopped
+
+  demo-rerank:
+    # Only starts when named. Needs internet once, to download the reranker model (about 90 MB).
+    profiles: ["rerank"]
+    build:
+      context: .
+      args:
+        EXTRAS: "web,rerank"
+    ports:
+      - "8000:8000"
+    environment:
+      RERANKER: cross-encoder
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - model-cache:/root/.cache/huggingface
+    restart: unless-stopped
+
+volumes:
+  model-cache:

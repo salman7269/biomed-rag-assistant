@@ -231,6 +231,9 @@ def test_overview_works_on_a_store_and_describes_it_honestly(tmp_path):
     assert overview["headline"]["questions"] == len(eval_questions())
     assert overview["headline"]["after"]["recall"] > 0
     assert overview["ablation"]
+    # The curated examples belong to the bundled corpus. Offering them over a store
+    # invites a click that retrieves nothing useful, in front of whoever is watching.
+    assert overview["examples"] == []
 
 
 def test_overview_still_describes_the_bundled_corpus_normally(client):

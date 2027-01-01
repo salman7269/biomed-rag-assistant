@@ -243,7 +243,9 @@ class DemoService:
         return {
             "problem": PROBLEM_STATEMENT,
             "corpus": self._corpus_panel(),
-            "examples": EXAMPLE_QUESTIONS,
+            # Curated for the bundled corpus. An ingested store holds papers they do not
+            # touch, so offering them would invite a click that retrieves nothing useful.
+            "examples": [] if self.on_store else EXAMPLE_QUESTIONS,
             "changes": changes,
             "headline": {
                 "k": self.ablation.k,

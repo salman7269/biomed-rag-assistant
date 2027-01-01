@@ -24,6 +24,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="http://127.0.0.1:8000")
     parser.add_argument(
+        "--question",
+        default=QUESTION,
+        help="Question to ask. The default suits the bundled corpus; an ingested store "
+        "needs one its own papers can answer.",
+    )
+    parser.add_argument(
         "--out", default=str(Path(__file__).resolve().parent.parent / "docs" / "images")
     )
     parser.add_argument(
@@ -42,7 +48,7 @@ def main() -> None:
             page = browser.new_page(viewport={"width": 1366, "height": 900}, device_scale_factor=2)
             page.goto(args.url)
             page.wait_for_selector(".tile")
-            page.fill("#question", QUESTION)
+            page.fill("#question", args.question)
             page.click("#ask-btn")
             page.wait_for_selector("#results:not([hidden]) .answer")
             page.wait_for_timeout(800)
@@ -65,7 +71,7 @@ def main() -> None:
         page.wait_for_timeout(800)
         page.screenshot(path=str(out / "demo-overview.png"))
 
-        page.fill("#question", QUESTION)
+        page.fill("#question", args.question)
         page.wait_for_timeout(600)
         page.click("#ask-btn")
         page.wait_for_selector("#results:not([hidden]) .answer")

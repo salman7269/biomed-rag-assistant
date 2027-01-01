@@ -45,6 +45,20 @@ class Settings(BaseSettings):
     # Optional. Raises NCBI's rate limit from 3 requests a second to 10.
     pubmed_api_key: str = ""
 
+    # -- tenancy
+    # Off by default: a single-tenant deployment needs no keys and no registry.
+    # On, every request must carry a key and each tenant reads its own collection.
+    multi_tenant: bool = False
+    tenant_registry: str = "tenants.json"
+
+    # -- caching
+    cache_dir: str = ".cache"
+    cache_embeddings: bool = True
+    cache_answers: bool = True
+    # Answers are cached for this long. Embeddings never expire: the same text under the
+    # same model is the same vector, so there is nothing for time to invalidate.
+    answer_cache_ttl_seconds: int = 86_400
+
     # -- evaluation
     groundedness_threshold: float = 0.6
 

@@ -13,3 +13,9 @@ venv/
 build/
 dist/
 .DS_Store
+
+# Tenant registry: customer names, and key digests. Never belongs in the repository.
+tenants.json
+# Caches hold answers and vectors derived from a tenant's documents.
+.cache/
+.chroma/

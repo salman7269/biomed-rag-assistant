@@ -19,6 +19,47 @@ def _settings(args: argparse.Namespace) -> Settings:
     return settings
 
 
+def _tenant(args: argparse.Namespace) -> int:
+    """Add or list tenants. A new key is printed once and never stored in the clear."""
+    import json
+    import secrets
+    from pathlib import Path
+
+    from .tenancy import Tenant, TenantRegistry
+    from .tenancy.registry import key_digest
+
+    path = Path(args.registry or get_settings().tenant_registry)
+
+    if args.action == "list":
+        if not path.exists():
+            print(f"No registry at {path}.", file=sys.stderr)
+            return 1
+        for t in TenantRegistry.from_file(path).tenants:
+            print(f"  {t.tenant_id:24} {t.name}")
+        return 0
+
+    if not args.id or not args.name:
+        print("tenant add needs --id and --name", file=sys.stderr)
+        return 1
+
+    raw = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"tenants": []}
+    if any(e.get("tenant_id") == args.id for e in raw["tenants"]):
+        print(f"Tenant {args.id!r} already exists.", file=sys.stderr)
+        return 1
+
+    tenant = Tenant(tenant_id=args.id, name=args.name)
+    api_key = f"brag_{secrets.token_urlsafe(32)}"
+    raw["tenants"].append(
+        {"tenant_id": tenant.tenant_id, "name": tenant.name, "keys": [key_digest(api_key)]}
+    )
+    path.write_text(json.dumps(raw, indent=2) + "\n", encoding="utf-8")
+
+    print(f"Added {tenant.name} ({tenant.tenant_id}); collection {tenant.collection}")
+    print(f"\n  API key: {api_key}\n")
+    print("Only the digest is stored. This key cannot be recovered; issue a new one if lost.")
+    return 0
+
+
 def _warn_if_measuring_a_real_corpus() -> None:
     """Say so when CORPUS is set but the measurement ignores it.
 
@@ -105,11 +146,29 @@ def main(argv: list[str] | None = None) -> int:
     ingest.add_argument("--path", help="Where the store lives (default CHROMA_PATH, or .chroma)")
     ingest.add_argument("--reset", action="store_true", help="Empty the store before indexing")
 
+    tenant = sub.add_parser("tenant", help="Manage tenants for a multi-tenant deployment")
+    tenant.add_argument("action", choices=["add", "list"])
+    tenant.add_argument("--id", help="Tenant id: lowercase letters, digits and hyphens")
+    tenant.add_argument("--name", help="Display name")
+    tenant.add_argument("--registry", help="Registry file (default TENANT_REGISTRY)")
+
+    sub.add_parser("serve-mcp", help="Expose the index over MCP on stdin and stdout")
+
     serve = sub.add_parser("serve", help="Start the local web demo (backend and UI)")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
 
     args = parser.parse_args(argv)
+
+    if args.command == "tenant":
+        return _tenant(args)
+
+    if args.command == "serve-mcp":
+        from .mcp import serve_stdio
+        from .mcp.tools import build_server
+
+        serve_stdio(build_server(get_settings()))
+        return 0
 
     if args.command == "ingest":
         return _ingest(args)

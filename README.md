@@ -143,6 +143,10 @@ biomed_rag/
     pubmed.py      NCBI E-utilities client: search, fetch, parse, rate limit, retry
   stores/
     chroma.py      persistent vector store, with the encoder's fitted state beside it
+  tenancy/         per-tenant authentication and index isolation
+  caching/         embedding and answer caches, with their invalidation rules
+  routing/         per-question model selection, with fallback
+  mcp/             the index exposed as MCP tools
   chunking.py      abstracts to overlapping sentence windows, keeping section and topics
   text.py          tokenisation and stemming, as a policy object the ablation can vary
   embeddings.py    LSA (offline), OpenAI, sentence-transformers
@@ -156,7 +160,7 @@ biomed_rag/
   evaluation.py    recall@k, P@k, MRR, nDCG, groundedness, citation rate
   evalset.py       26 labelled questions across four kinds
   benchmark.py     retriever comparison and the ablation
-tests/             135 tests, no network and no keys needed
+tests/             204 tests, no network and no keys needed
 ```
 
 ## Quick start
@@ -225,6 +229,70 @@ say so. The fitted state is therefore written next to the collection and restore
 and a regression test asserts that a reopened store returns results identical to the
 process that wrote it. Hosted encoders such as `EMBEDDINGS=openai` are stateless and are
 unaffected either way.
+
+## Running it for more than one customer
+
+Four pieces turn the single-user demo into something a deployment can stand behind. Each
+is off by default, so the local demo stays a one-command affair.
+
+### Tenant isolation
+
+```bash
+biomed-rag tenant add --id acme --name "Acme Health"   # prints the key once
+MULTI_TENANT=true biomed-rag serve
+```
+
+Every request then needs `Authorization: Bearer <key>`, and each tenant reads its own
+store collection. The isolation is structural rather than a filter on a shared index: a
+filter is one forgotten argument away from leaking, and a leak looks like a perfectly
+normal answer, so nobody notices. The collection name is derived from the authenticated
+tenant and never read from the request, so a caller cannot name the index they want.
+
+API keys are stored as SHA-256 digests. A registry file containing a plaintext key is
+rejected rather than hashed on load, because accepting it would make plaintext normal.
+A request with no credential resolves to no tenant at all: there is deliberately no
+default tenant to fall back to.
+
+### Caching
+
+Three things are worth caching and they expire for different reasons, so they are
+separate caches rather than one:
+
+| Cache | Key | Expires |
+|---|---|---|
+| Embeddings | text, model, width | never; the same text under the same model is the same vector |
+| Answers | question, retrieved passage ids, model, prompt version | on TTL, and whenever retrieval changes |
+
+The answer key is the part worth reading twice. Keying on the question alone is the
+common bug: ingest new documents and the system keeps serving the previous answer,
+confidently, with nothing to show it is stale. The retrieved passage ids stand in for the
+state of the index, so if ingestion changed what comes back, the key changes with it.
+Caches are scoped per tenant for the same reason the indexes are.
+
+### Model routing
+
+A deployment that sends every question to its strongest model pays for capability it
+rarely needs; one that sends everything to its cheapest produces poor synthesis exactly
+where it matters. The router picks a tier per question, from the wording and from what
+retrieval actually returned, because the same sentence is a lookup over one document and
+a synthesis over nine.
+
+When a provider fails, the next tier answers, and the last one is extractive, which
+quotes retrieved sentences and cannot fail for want of a provider. The caller is always
+told which tier served the answer, so a degraded answer is never passed off as the one
+that was requested.
+
+### MCP server
+
+```bash
+biomed-rag serve-mcp
+```
+
+Exposes `search_literature` and `answer_question` over the Model Context Protocol on
+stdio, so any MCP-aware assistant can use the index without bespoke integration code.
+The protocol is implemented directly, so this adds no dependency. Both tools return
+source identifiers with every passage, so the calling assistant cites what it was given
+rather than paraphrasing an unattributed blob.
 
 ## Tests
 

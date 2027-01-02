@@ -1,7 +1,7 @@
 # Reranker benchmark
 
 Cross-encoder `cross-encoder/ms-marco-MiniLM-L-6-v2` reranking the top 20 hybrid candidates, scored on the 26 labelled questions at k=5.
-Generated 2027-01-01 by `scripts/rerank_report.py` (Python 3.12.16).
+Generated 2027-01-02 by `scripts/rerank_report.py` (Python 3.12.16).
 
 | Retriever | Recall | Precision | MRR | nDCG | discriminating | lexical | multi | paraphrase |
 |---|---|---|---|---|---|---|---|---|

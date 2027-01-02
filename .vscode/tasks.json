@@ -6,8 +6,27 @@
       "detail": "Start the assistant and open the UI on port 8000",
       "type": "shell",
       "command": "biomed-rag serve",
-      "group": { "kind": "build", "isDefault": true },
-      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Run the demo with a real model",
+      "detail": "Same app, but a model writes the prose. Needs OPENAI_API_KEY as a Codespaces secret.",
+      "type": "shell",
+      "command": "ANSWERER=openai biomed-rag serve",
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
       "problemMatcher": []
     },
     {
@@ -15,8 +34,15 @@
       "detail": "The whole suite, no network and no keys needed",
       "type": "shell",
       "command": "pytest -q",
-      "group": { "kind": "test", "isDefault": true },
-      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
       "problemMatcher": []
     },
     {
@@ -24,7 +50,11 @@
       "detail": "Score the labelled question set and print the ablation",
       "type": "shell",
       "command": "biomed-rag benchmark && biomed-rag ablate",
-      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
       "problemMatcher": []
     }
   ]

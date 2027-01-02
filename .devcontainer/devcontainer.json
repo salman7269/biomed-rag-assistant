@@ -4,7 +4,7 @@
 
   // Installed while the Codespace is being created, so the first terminal is ready to
   // run rather than ready to install. A demo should never start with pip output.
-  "postCreateCommand": "pip install --upgrade pip && pip install -e \".[dev,web,chroma]\"",
+  "postCreateCommand": "pip install --upgrade pip && pip install -e \".[dev,web,chroma,openai]\"",
   "forwardPorts": [8000],
   "portsAttributes": { "8000": { "label": "Assistant UI", "onAutoForward": "openPreview" } },
 
